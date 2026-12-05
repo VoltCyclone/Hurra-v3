@@ -31,12 +31,12 @@ ifeq ($(PROTOCOL),hurra)
 else ifeq ($(PROTOCOL),ferrum)
   CMD_BAUD  ?= 115200
   PROTO_DEF  = -DPROTOCOL_FERRUM
-  PROTO_SRC  = src/ferrum.c
+  PROTO_SRC  = src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c
 else
   $(error PROTOCOL must be 'hurra' or 'ferrum')
 endif
 
-VPATH_INC = -Iinclude -Isrc -Icore -Isrc/third_party/TinyFrame \
+VPATH_INC = -Iinclude -Isrc -Icore -Isrc/third_party/TinyFrame -Isrc/third_party/ferrum-parser \
             -Ivendor/wch/Core -Ivendor/wch/Peripheral/inc -Ivendor/wch/Debug
 
 DEFINES = -DCH32H417 -DCMD_BAUD=$(CMD_BAUD) $(PROTO_DEF)
@@ -372,7 +372,7 @@ test: test-report-xfer test-reliability
 	$(HOST_TEST_DIR)/motion_test
 	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -o $(HOST_TEST_DIR)/actions_test test/actions_test.c src/actions.c -lm
 	$(HOST_TEST_DIR)/actions_test
-	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -o $(HOST_TEST_DIR)/ferrum_mask_test test/ferrum_mask_test.c src/ferrum.c src/actions.c -lm
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_mask_test test/ferrum_mask_test.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
 	$(HOST_TEST_DIR)/ferrum_mask_test
 	cc -std=c11 -O2 -Isrc -o $(HOST_TEST_DIR)/display_test test/display_test.c src/display.c src/icc_status.c
 	$(HOST_TEST_DIR)/display_test
@@ -421,8 +421,8 @@ test: test-report-xfer test-reliability
 test-reliability:
 	@mkdir -p $(HOST_TEST_DIR)
 	cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -DUART_HOSTTEST -DPROTOCOL_FERRUM \
-	   -Itest/stubs -Itest -Isrc -o $(HOST_TEST_DIR)/uart_transport_test \
-	   test/uart_transport_test.c src/uart.c src/kmbox_cmd.c src/ferrum.c src/actions.c -lm
+	   -Itest/stubs -Itest -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/uart_transport_test \
+	   test/uart_transport_test.c src/uart.c src/kmbox_cmd.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
 	$(HOST_TEST_DIR)/uart_transport_test
 	cc -std=c11 -O1 -g -fsanitize=address,undefined -Itest/stubs -Isrc -Isrc/third_party/TinyFrame \
 	   -o $(HOST_TEST_DIR)/hurra_deadline_test test/hurra_deadline_test.c \
