@@ -172,7 +172,26 @@ TX: km.version()\r\n
 RX: kmbox: Ferrum\r\n
 TX: km.move(10, -5)\r\n          # write — no reply
 TX: m(2, 0)\r\n                  # alias for km.move
+TX: km.version(); km.echo()\r\n # several per line: only the last result
+RX: 0\r\n
+TX: km.echo(1)\r\n               # echo on: line, result, then the prompt
+RX: km.echo(1)\r\n>>> 
 ```
+
+The Ferrum command set follows the spec (parsing and validation come from the
+[ferrum-parser](https://github.com/VoltCyclone/ferrum-parser) submodule, built
+with `FERRUM_LINE_MAX=8192` and 16 KB TX rings). The parser and the HID merge
+run on different cores, so what is available depends on where the command link
+is:
+
+| Feature | Two-board, Board B CDC | V3F UART (single board, and Board B's UART) |
+|---|---|---|
+| Locks (incl. `+`/`-`), scales, forced releases, key / modifier masks | yes (applied by the merge side) | yes (applied by the merge side) |
+| Button / axis / key callbacks, `catch_xy` physical motion, `km.left()` / `km.isdown()` physical state | yes | no: there is no report path from V5F to V3F, so callbacks never fire, `catch_xy` counts software motion only, and the state queries read 0 |
+| `has_mouse` / `has_keyboard` / `device.VID/PID`, `no_baseline_frame` | yes | yes (V5F status channel) |
+| Mouse Proxy | yes | unavailable: `fetch` returns `[  ]` |
+| `ferrum.output`, serial spoofing | unavailable (`ferrum.output()` reads 0; serial commands get no reply) | unavailable |
+| Controller | none (the spec's no-controller replies) | none |
 
 The protocol is selected at compile time — [`src/proto.h`](src/proto.h) aliases
 `proto_*` to the chosen parser so the command core calls into it with no
@@ -364,8 +383,6 @@ Remaining review findings requiring a separate transport/state change:
 - ICC queue saturation still silently rejects records at callers, including
   button/key releases. UART loss recovery does not solve that queue's delivery
   guarantee; the next change needs a bounded retry/state reconciliation policy.
-- Physical-mask actions change V3F-local tables but do not consistently propagate
-  them to V5F through the existing ICC physical-mask record.
 - Display work is already limited to one dirty row per call, but that row still
   uses synchronous SPI; its command-channel impact needs on-board measurement.
 

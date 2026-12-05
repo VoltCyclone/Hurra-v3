@@ -182,7 +182,9 @@ Implemented in `src/icc.c` / `src/icc.h`:
 - **V5F→V3F telemetry** uses coherent **IPC status bits** (CH1 for a 6-bit relay stage + heartbeat, CH2/CH3 bits [16:31] for the status display fields). V5F must **never** write V3F-side SRAM from the hot loop — such cross-core stores can stall the V5F AHB pipeline.
 - **HSEM ID 0** is used only for the one-time startup rendezvous.
 - **IPC doorbell CH0 Bit0** wakes V5F from `wfi` when injection is queued.
-- ICC record tags include `INJECT_MOUSE`, `INJECT_KEYBOARD`, `CLICK_RELEASE`, `KB_RELEASE`, `SET_BAUD`, `PHYS_MASK`.
+- ICC record tags include `INJECT_MOUSE`, `INJECT_KEYBOARD`, `CLICK_RELEASE`, `KB_RELEASE`, `SET_BAUD`, `PHYS_MASK`, `PHYS_FILTER`. Only the tag and 7 payload bytes cross the IPC mailbox. The same records travel to Board A over the SPI inject link.
+- **Physical-input filter:** the command core cannot touch the merge core's state, so locks, scales, forced releases and key masks are sent as `PHYS_MASK` / `PHYS_FILTER` records. `src/phys_filter.c` applies them on the merge side (V5F, or Board A) before injection is merged. Lock state is `g_lock_mask` behind `act_lock_set/get`, shared by Hurra and Ferrum. Frames built without a device report keep the physically held buttons and keys.
+- **Ferrum physical input** (callbacks, `catch_xy`, button/key state queries) needs the reports on the parser's core: only Board B's V5F (CDC) has them, through `proto_phys_mouse/keyboard` in `two_board.c`. On V3F these features read as "no physical input". The status channel's `IFACES` field (DISP_IF_*) gives V3F the attached device's mouse/keyboard interfaces and whether each has reported. The Mouse Proxy (`FERRUM_HAS_PROXY`, `src/mouse_proxy.c`) is built only into Board B's V5F.
 
 ### Memory / sections
 
