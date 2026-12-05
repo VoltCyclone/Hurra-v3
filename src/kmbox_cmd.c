@@ -90,6 +90,25 @@ void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7])
     (void)icc_send_to_v5f(&r);   // doorbell rung by icc_pump_to_v5f() (see icc.c)
 }
 
+// ── attached device (from the V5F status channel) ───────────────────────────
+static const display_status_t *s_dev;
+
+void kmbox_cmd_bind_status(const display_status_t *st) { s_dev = st; }
+
+uint8_t kmbox_cmd_dev_ifaces(void)
+{
+    if (!s_dev || s_dev->state != DISP_STATE_RELAYING) return 0;
+    return s_dev->ifaces;
+}
+
+bool kmbox_cmd_dev_ids(uint16_t *vid, uint16_t *pid)
+{
+    if (!(kmbox_cmd_dev_ifaces() & (DISP_IF_MOUSE | DISP_IF_KEYBOARD))) return false;
+    *vid = s_dev->vid;
+    *pid = s_dev->pid;
+    return true;
+}
+
 void kmbox_cmd_set_baud(uint32_t baud)
 {
     uart_set_baud(baud);

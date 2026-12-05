@@ -60,4 +60,16 @@ typedef struct {
 	bool     valid;
 } captured_descriptors_t;
 
+// Interface kinds the device exposes: bit 0 mouse (boot protocol 2), bit 1
+// keyboard (boot protocol 1). Same values as DISP_IF_MOUSE / DISP_IF_KEYBOARD.
+static inline uint8_t desc_iface_bits(const captured_descriptors_t *d)
+{
+	uint8_t bits = 0;
+	for (uint8_t i = 0; i < d->num_ifaces; i++) {
+		if (d->ifaces[i].iface_protocol == 2) bits |= 0x01u;
+		if (d->ifaces[i].iface_protocol == 1) bits |= 0x02u;
+	}
+	return bits;
+}
+
 bool capture_descriptors(captured_descriptors_t *desc);

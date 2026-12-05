@@ -12,6 +12,9 @@
 // decodes ICC records into the injection accumulators.
 
 void usb_merge_init(void);
+// DISP_IF_MOUSE_SEEN / DISP_IF_KB_SEEN: which interfaces have sent a report
+// since the device attached.
+uint8_t usb_merge_seen_ifaces(void);
 
 // Cache the mouse/keyboard endpoints and parse the cloned HID report descriptor
 // into mouse_layout. Call once after capture_descriptors().

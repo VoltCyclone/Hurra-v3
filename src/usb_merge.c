@@ -101,15 +101,19 @@ static uint8_t cached_mouse_report_len; // length captured from the first real r
 // Last physical (raw, unfiltered) mouse buttons and keyboard state, kept so a
 // frame built without a device report still carries what the user is holding.
 static uint8_t phys_btn_raw;
+static uint8_t phys_seen;        // DISP_IF_MOUSE_SEEN / DISP_IF_KB_SEEN
 static uint8_t phys_kb_mod;
 static uint8_t phys_kb_keys[6];
 
 static void phys_held_clear(void)
 {
 	phys_btn_raw = 0;
+	phys_seen = 0;
 	phys_kb_mod = 0;
 	memset(phys_kb_keys, 0, sizeof(phys_kb_keys));
 }
+
+uint8_t usb_merge_seen_ifaces(void) { return phys_seen; }
 
 void usb_merge_init(void)
 {
@@ -236,6 +240,7 @@ void usb_merge_report(uint8_t iface_protocol, uint8_t * restrict report, uint8_t
 		if (__builtin_expect(cached_mouse_report_len == 0, 0))
 			cached_mouse_report_len = len;
 
+		phys_seen |= DISP_IF_MOUSE_SEEN;
 		if (__builtin_expect(mouse_layout.valid, 1)) {
 			uint8_t d = mouse_layout.data_off;
 			if (len > d && (d ? report[0] : 0) == mouse_layout.report_id)
@@ -364,6 +369,7 @@ void usb_merge_report(uint8_t iface_protocol, uint8_t * restrict report, uint8_t
 		// Keyboard telemetry and masking run even with nothing injected (the user
 		// may be typing on a masked key). Gated so an idle keyboard with no
 		// monitoring/mask pays only this branch test.
+		phys_seen |= DISP_IF_KB_SEEN;
 		if (__builtin_expect(len >= 8, 1)) {
 			phys_kb_mod = report[0];
 			memcpy(phys_kb_keys, &report[2], 6);

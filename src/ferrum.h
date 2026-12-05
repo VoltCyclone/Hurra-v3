@@ -1,7 +1,8 @@
 // src/ferrum.h — Ferrum ASCII protocol parser public API.
 //
 // Wire format: km.<name>(<args>)\r\n   (or just \n; alias m(x,y) for km.move)
-// Read commands reply value\r\n. Write commands reply nothing. No echo, no prompt.
+// Several commands per line joined by ';'; only the last result is sent.
+// km.echo(1) echoes each accepted line and ends it with the ">>> " prompt.
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -23,8 +24,11 @@ void ferrum_tick(void);
 typedef void (*ferrum_tx_fn)(const uint8_t *data, uint16_t len);
 void ferrum_set_tx(ferrum_tx_fn tx);
 
-// Callback hooks: call from the merge path when injection state changes or HID
-// input is observed. ferrum.c emits the callback line if the callback is enabled.
-void ferrum_notify_buttons(uint8_t buttons_bitmap);
-void ferrum_notify_axes(int16_t dx, int16_t dy, int8_t scroll);
-void ferrum_notify_keys(const uint8_t keys[6]);
+// Physical input, as the device sent it (before locks / scales / masks, which
+// the merge side applies). Called where this core sees the device reports
+// (Board B's capture loop); feeds the callbacks, catch_xy history, Get Button
+// / Key State and Hardware Override. xy_here / wheel_here say which fields
+// the report carries (w is ignored unless wheel_here).
+void ferrum_phys_mouse(uint8_t buttons, int32_t dx, int32_t dy, int32_t wheel,
+                       bool xy_here, bool wheel_here);
+void ferrum_phys_keyboard(uint8_t modifier, const uint8_t keys[6]);

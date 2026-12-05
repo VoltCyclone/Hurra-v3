@@ -28,6 +28,7 @@
 #include "actions.h"        // act_init / act_motion_tick
 #include "hid_layout.h"     // mouse_layout_t for the catch_xy physical-report feed
 #include "gesture.h"        // gesture engine: capture tap + V5F replay source + status
+#include "kmbox_cmd.h"      // kmbox_cmd_host_set_device (attached-device info)
 #endif
 
 volatile int8_t g_tb_dev_temp_c;   // device-board temp from ICC_TAG_DEV_TEMP
@@ -122,6 +123,21 @@ static bool send_report_frames(uint8_t dev_ep, uint8_t protocol,
 /* Feed one received SPI return slot through the SOF-scanner; on a completed
  * TWO_BOARD_TYPE_TELEM frame, fold its fields into *disp and bump *fresh_ms when
  * the seq advances (device->host liveness heartbeat). */
+#if defined(BOARD_ROLE_HOST)
+/* The captured device as the command protocol sees it (has_mouse /
+ * has_keyboard / VID / PID / no_baseline_frame): interface kinds from the
+ * descriptor, plus a bit per interface once it has sent a report. */
+static uint8_t  s_host_ifaces;
+static uint16_t s_host_vid, s_host_pid;
+
+static void host_note_seen(uint8_t bit)
+{
+    if (__builtin_expect(s_host_ifaces & bit, 1)) return;
+    s_host_ifaces |= bit;
+    kmbox_cmd_host_set_device(s_host_ifaces, s_host_vid, s_host_pid);
+}
+#endif
+
 static void host_absorb_return(spi_frame_stream_t *rxs, const uint8_t *rx,
                                display_status_t *disp, uint8_t *last_seq,
                                bool *have_seq, uint32_t *fresh_ms, uint32_t now)
@@ -285,6 +301,12 @@ void two_board_host_run(void)
     disp.vid = (uint16_t)(desc.device_desc[8]  | (desc.device_desc[9]  << 8));
     disp.pid = (uint16_t)(desc.device_desc[10] | (desc.device_desc[11] << 8));
     disp.cap_speed = desc.speed;
+#if defined(BOARD_ROLE_HOST)
+    s_host_vid = disp.vid;
+    s_host_pid = disp.pid;
+    s_host_ifaces = desc_iface_bits(&desc);
+    kmbox_cmd_host_set_device(s_host_ifaces, s_host_vid, s_host_pid);
+#endif
     uint32_t disp_ms = millis();
     uint32_t rep_count = 0, rep_ms = millis();
 
@@ -425,23 +447,34 @@ void two_board_host_run(void)
                     uint8_t rlen = (uint8_t)ret;
                     uint8_t doff = ml->data_off;
                     uint8_t rid  = doff ? rpt[0] : 0;
-                    if (rid == ml->report_id && rlen > doff) {
-                        int32_t dx = hid_layout_read_field(rpt, rlen, ml->x_bit,
-                                                           ml->x_size, doff);
-                        int32_t dy = hid_layout_read_field(rpt, rlen, ml->y_bit,
-                                                           ml->y_size, doff);
-                        int32_t w = 0;
-                        if (ml->wheel_bit != 0xFFFF && rid == ml->wheel_report_id)
+                    bool xy_here = rlen > doff && rid == ml->report_id;
+                    bool wheel_here = rlen > doff && ml->wheel_bit != 0xFFFF &&
+                                      rid == ml->wheel_report_id;
+                    if (xy_here || wheel_here) {
+                        int32_t dx = 0, dy = 0, w = 0;
+                        if (xy_here) {
+                            dx = hid_layout_read_field(rpt, rlen, ml->x_bit,
+                                                       ml->x_size, doff);
+                            dy = hid_layout_read_field(rpt, rlen, ml->y_bit,
+                                                       ml->y_size, doff);
+                        }
+                        if (wheel_here)
                             w = hid_layout_read_field(rpt, rlen, ml->wheel_bit,
                                                       ml->wheel_size, doff);
-                        proto_notify_buttons(rpt[doff]);
-                        proto_notify_axes((int16_t)dx, (int16_t)dy, (int8_t)w);
+                        /* Physical input, as the device sent it (Board A applies
+                         * locks / scales / masks when it merges). */
+                        proto_phys_mouse(xy_here ? rpt[doff] : 0, dx, dy, w,
+                                         xy_here, wheel_here);
 
                         /* Capture tap: passthrough already forwarded above;
                          * this reads a copy only. */
-                        uint32_t t_us = now_us;
-                        gesture_capture_push((int16_t)dx, (int16_t)dy, t_us);
+                        if (xy_here)
+                            gesture_capture_push((int16_t)dx, (int16_t)dy, now_us);
                     }
+                    host_note_seen(DISP_IF_MOUSE_SEEN);
+                } else if (ep_map[m].iface_protocol == 1 && ret >= 8) {
+                    proto_phys_keyboard(rpt[0], &rpt[2]);
+                    host_note_seen(DISP_IF_KB_SEEN);
                 }
 #endif
             }
@@ -508,6 +541,9 @@ void two_board_host_run(void)
 #endif
         if ((now - disp_ms) >= 50u) {   // throttle the rotating field pump
             disp_ms = now;
+#if defined(BOARD_ROLE_HOST)
+            disp.ifaces = s_host_ifaces;
+#endif
             icc_status_pump_v5f(&disp);
         }
 

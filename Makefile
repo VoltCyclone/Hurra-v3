@@ -380,7 +380,7 @@ test: test-report-xfer test-reliability
 	$(HOST_TEST_DIR)/ferrum_mask_test
 	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra $(FERRUM_DEFS) -Itest/stubs -Isrc \
 	   -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_test test/ferrum_test.c \
-	   src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
+	   src/third_party/ferrum-parser/ferrum_parse.c src/actions.c src/phys_filter.c -lm
 	$(HOST_TEST_DIR)/ferrum_test
 	cc -std=c11 -O2 -Isrc -o $(HOST_TEST_DIR)/display_test test/display_test.c src/display.c src/icc_status.c
 	$(HOST_TEST_DIR)/display_test

@@ -74,6 +74,10 @@ int main(void) {
     assert(uart_framing()==1 && hal.irq_enabled);
 
     uart_init(115200); kmbox_cmd_init();
+    // A mouse that has reported: Ferrum discards software input before that.
+    static display_status_t dev = { .state = DISP_STATE_RELAYING,
+                                    .ifaces = DISP_IF_MOUSE | DISP_IF_MOUSE_SEEN };
+    kmbox_cmd_bind_status(&dev);
     const char *partial = "km.left(1";
     while (*partial) receive((uint8_t)*partial++,0);
     kmbox_cmd_poll(); assert(g_buttons==0);
