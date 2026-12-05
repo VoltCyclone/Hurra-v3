@@ -45,6 +45,11 @@ void kmbox_cmd_schedule_kb_release(uint8_t key, uint32_t delay_ms)
 	inject_link_push(ICC_TAG_KB_RELEASE, b);
 }
 
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7])
+{
+	inject_link_push(tag, b);
+}
+
 // ── Link-stats / baud stubs (host role) ──────────────────────────────────────
 // On Board B the command transport is the CDC virtual COM port, not USART1, so
 // uart.c (the V3F driver) is NOT linked into the host V5F image. The protocol

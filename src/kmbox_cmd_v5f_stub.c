@@ -28,3 +28,8 @@ void kmbox_cmd_schedule_kb_release(uint8_t key, uint32_t delay_ms)
 {
     (void)key; (void)delay_ms;
 }
+
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7])
+{
+    (void)tag; (void)b;
+}

@@ -141,7 +141,7 @@ v3f: build
 # src/kmbox_cmd_v5f_stub.c provides the otherwise-undefined kmbox_cmd_* sinks.
 V5F_SRC = src/main_v5f.c src/icc.c src/icc_status.c src/usb_host.c \
           src/usb_device.c src/usb_device_hs.c src/usb_device_fs.c \
-          src/usb_merge.c src/hid_layout.c src/desc_capture.c src/actions.c src/humanize.c \
+          src/usb_merge.c src/phys_filter.c src/hid_layout.c src/desc_capture.c src/actions.c src/humanize.c \
           src/kmbox_cmd_v5f_stub.c src/led.c src/spi_link.c src/spi_frame.c \
           src/spi_frame_stream.c \
           src/usb_hs_desc.c src/synth_mouse.c src/desc_xfer.c src/report_xfer.c src/desc_serialize.c src/two_board.c \
@@ -397,10 +397,10 @@ test: test-report-xfer test-reliability
 	cc -std=c11 -O2 -Wall -Wextra -Isrc -o $(HOST_TEST_DIR)/spi_frame_stream_test test/spi_frame_stream_test.c src/spi_frame_stream.c src/spi_frame.c
 	$(HOST_TEST_DIR)/spi_frame_stream_test
 	cc -std=c11 -O1 -g -fsanitize=address -DHUMANIZE_HOSTTEST -Isrc \
-	   -o $(HOST_TEST_DIR)/usb_merge_test test/usb_merge_test.c src/usb_merge.c \
+	   -o $(HOST_TEST_DIR)/usb_merge_test test/usb_merge_test.c src/usb_merge.c src/phys_filter.c \
 	   src/hid_layout.c src/humanize.c -lm
 	$(HOST_TEST_DIR)/usb_merge_test
-	cc -std=c11 -O1 -g -fsanitize=address -Isrc -o $(HOST_TEST_DIR)/inject_apply_test test/inject_apply_test.c src/usb_merge.c src/hid_layout.c
+	cc -std=c11 -O1 -g -fsanitize=address -Isrc -o $(HOST_TEST_DIR)/inject_apply_test test/inject_apply_test.c src/usb_merge.c src/phys_filter.c src/hid_layout.c
 	$(HOST_TEST_DIR)/inject_apply_test
 	cc -std=c11 -O2 -Wall -Isrc -o $(HOST_TEST_DIR)/inject_link_test test/inject_link_test.c src/inject_link.c src/spi_frame.c
 	$(HOST_TEST_DIR)/inject_link_test

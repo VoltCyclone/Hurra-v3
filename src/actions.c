@@ -2,6 +2,7 @@
 
 #include "actions.h"
 #include "kmbox.h"
+#include "icc.h"            // ICC_TAG_PHYS_* record tags
 #include <string.h>
 #include <limits.h>
 #include "time_deadline.h"
@@ -15,6 +16,8 @@ uint8_t  g_kb_keys[6];
 int32_t  g_pos_x, g_pos_y;
 uint16_t g_lock_mask;
 uint16_t g_phys_mask;   // physical-input suppression (see actions.h PHYS_MASK_*)
+uint8_t  g_btn_frel;    // force-released buttons (protocol-owned timing)
+uint8_t  g_mod_frel;    // force-released modifiers
 
 typedef struct {
 	uint8_t  button;
@@ -55,6 +58,7 @@ static struct {
 static const act_stream_filter_t *s_stream_filter;   /* NULL = passthrough */
 
 void act_set_stream_filter(const act_stream_filter_t *f) { s_stream_filter = f; }
+const act_stream_filter_t *act_get_stream_filter(void) { return s_stream_filter; }
 
 static uint8_t btn_idx_to_mask(uint8_t idx)
 {
@@ -72,6 +76,8 @@ void act_init(void)
 	g_pos_y = 0;
 	g_lock_mask = 0;
 	g_phys_mask = 0;
+	g_btn_frel = 0;
+	g_mod_frel = 0;
 	memset(&g_click_sched, 0, sizeof(g_click_sched));
 	memset(&g_motion, 0, sizeof(g_motion));
 	g_masked_count = 0;
@@ -309,6 +315,11 @@ void act_kb_mask(uint8_t key, uint8_t mode)
 	}
 }
 
+void act_kb_mask_clear(void)
+{
+	g_masked_count = 0;
+}
+
 uint8_t act_kb_mask_get(uint8_t key)
 {
 	for (uint8_t i = 0; i < g_masked_count; i++) {
@@ -359,6 +370,63 @@ bool act_phys_key_masked(uint8_t hid_key)
 }
 
 bool act_phys_kb_mask_active(void) { return g_masked_count != 0; }
+
+void act_phys_mask_publish(uint8_t kind, uint8_t code, bool enable)
+{
+	switch (kind) {
+	case 0: act_phys_mask_mouse(code, enable); break;
+	case 1: act_phys_mask_key(code, enable); break;
+	case 2: act_phys_unmask_all(); break;
+	case 3: act_kb_mask_clear(); break;
+	default: return;
+	}
+	uint8_t b[7] = { kind, code, enable ? 1u : 0u, 0, 0, 0, 0 };
+	kmbox_send_record(ICC_TAG_PHYS_MASK, b);
+}
+
+// ── physical-input locks ─────────────────────────────────────────────────────
+static uint16_t lock_bits(uint8_t which, uint8_t dirs)
+{
+	if (which < 5) return (uint16_t)(1u << which);
+	if (which > 7) return 0;
+	uint16_t m = 0;
+	uint8_t base = (uint8_t)(ACT_LOCK_DIR_SHIFT + (which - 5) * 2);
+	if (dirs & ACT_LOCK_POS) m |= (uint16_t)(1u << base);
+	if (dirs & ACT_LOCK_NEG) m |= (uint16_t)(1u << (base + 1));
+	return m;
+}
+
+void act_lock_set(uint8_t which, uint8_t dirs, bool on)
+{
+	uint16_t m = lock_bits(which, dirs);
+	if (!m) return;
+	if (on) g_lock_mask |= m;
+	else    g_lock_mask &= (uint16_t)~m;
+	// Bits 5..7 mirror "axis locked in either direction" for readers of the
+	// undirected lock state.
+	for (uint8_t a = 0; a < 3; a++) {
+		uint16_t any = (uint16_t)(3u << (ACT_LOCK_DIR_SHIFT + a * 2));
+		if (g_lock_mask & any) g_lock_mask |= (uint16_t)(1u << (5 + a));
+		else                   g_lock_mask &= (uint16_t)~(1u << (5 + a));
+	}
+	act_filter_publish();
+}
+
+bool act_lock_get(uint8_t which, uint8_t dirs)
+{
+	uint16_t m = lock_bits(which, dirs);
+	return (g_lock_mask & m) != 0;
+}
+
+void act_filter_publish(void)
+{
+	uint8_t b[7] = {0};
+	b[0] = 0;                                           // PF_OP_STATE
+	b[1] = (uint8_t)((g_lock_mask | g_btn_frel) & 0x1Fu);
+	b[2] = (uint8_t)((g_lock_mask >> ACT_LOCK_DIR_SHIFT) & 0x3Fu);
+	b[3] = g_mod_frel;
+	kmbox_send_record(ICC_TAG_PHYS_FILTER, b);
+}
 
 // ── motion program ───────────────────────────────────────────────────────────
 // Cubic Bézier from the origin: B(t) = 3(1-t)^2 t·C1 + 3(1-t) t^2·C2 + t^3·E,

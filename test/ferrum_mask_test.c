@@ -28,6 +28,7 @@ uint32_t millis(void) { return g_ms; }
 
 // Injection / link sinks pulled by ferrum.c (via the kmbox.h shim) and actions.c.
 // None affect the mask read path; they only need to link.
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]) { (void)tag; (void)b; }
 void kmbox_cmd_inject_mouse(int16_t dx, int16_t dy, uint8_t b, int8_t w) {
     (void)dx; (void)dy; (void)b; (void)w;
 }

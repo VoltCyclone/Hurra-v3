@@ -27,6 +27,12 @@ static uint8_t inj_mod, inj_keys[6];
 void kmbox_cmd_inject_keyboard(uint8_t m, const uint8_t k[6]) { inj_mod = m; memcpy(inj_keys, k, 6); }
 void kmbox_cmd_schedule_click_release(uint8_t b, uint32_t d) { (void)b; (void)d; }
 void kmbox_cmd_schedule_kb_release(uint8_t k, uint32_t d) { (void)k; (void)d; }
+// Records sent to the merge side (ICC_TAG_PHYS_MASK / ICC_TAG_PHYS_FILTER).
+static uint8_t rec_tag[256], rec_b[256][7];
+static int rec_n;
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]) {
+	if (rec_n < 256) { rec_tag[rec_n] = tag; memcpy(rec_b[rec_n], b, 7); rec_n++; }
+}
 static uint32_t baud_set;
 void kmbox_cmd_set_baud(uint32_t b) { baud_set = b; }
 

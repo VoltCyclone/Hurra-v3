@@ -83,6 +83,13 @@ void kmbox_cmd_schedule_kb_release(uint8_t key, uint32_t delay_ms)
     (void)icc_send_to_v5f(&r);   // doorbell rung by icc_pump_to_v5f() (see icc.c)
 }
 
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7])
+{
+    icc_record_t r = { .tag = tag };
+    memcpy(r.b, b, 7);           // the IPC mailbox carries tag + 7 bytes
+    (void)icc_send_to_v5f(&r);   // doorbell rung by icc_pump_to_v5f() (see icc.c)
+}
+
 void kmbox_cmd_set_baud(uint32_t baud)
 {
     uart_set_baud(baud);

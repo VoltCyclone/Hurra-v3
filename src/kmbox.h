@@ -12,6 +12,7 @@
 #define kmbox_inject_keyboard        kmbox_cmd_inject_keyboard
 #define kmbox_schedule_click_release kmbox_cmd_schedule_click_release
 #define kmbox_schedule_kb_release    kmbox_cmd_schedule_kb_release
+#define kmbox_send_record            kmbox_cmd_send_record
 
 // ── Link control / status (map to UART transport + kmbox_cmd) ───────────────
 #define kmbox_set_baud               kmbox_cmd_set_baud   // schedules UART baud change

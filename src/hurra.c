@@ -422,7 +422,9 @@ static TF_Result l_kb_mask(TinyFrame *tf, TF_Msg *msg)
     (void)tf;
     track_id(msg->frame_id);
     if (msg->len != 2) { s_payload_invalid++; return TF_STAY; }
-    act_kb_mask(msg->data[0], msg->data[1]);
+    // The mask table is the physical-key mask the merge side enforces: send it.
+    act_phys_mask_publish(1, msg->data[0], msg->data[1] != 0);
+    if (msg->data[1] > 1) act_kb_mask(msg->data[0], msg->data[1]);  // keep the stored mode
     return TF_STAY;
 }
 
@@ -476,16 +478,15 @@ static TF_Result lock_listener(TinyFrame *tf, TF_Msg *msg, uint8_t bit)
 {
     (void)tf;
     track_id(msg->frame_id);
-    extern uint16_t g_lock_mask;
-    uint16_t bitmask = (uint16_t)(1u << bit);
+    // Shared with Ferrum's km.lock_*: an axis lock here covers both directions,
+    // and the query reads 1 if either direction is locked.
     if (msg->len == 0) {
-        uint8_t v = (g_lock_mask & bitmask) ? 1 : 0;
+        uint8_t v = act_lock_get(bit, ACT_LOCK_BOTH) ? 1 : 0;
         send_reply(msg, &v, 1);
         return TF_STAY;
     }
     if (msg->len != 1) { s_payload_invalid++; return TF_STAY; }
-    if (msg->data[0]) g_lock_mask |= bitmask;
-    else              g_lock_mask &= ~bitmask;
+    act_lock_set(bit, ACT_LOCK_BOTH, msg->data[0] != 0);
     return TF_STAY;
 }
 
@@ -542,12 +543,14 @@ static TF_Result l_phys_mask(TinyFrame *tf, TF_Msg *msg)
     uint8_t domain = msg->data[0];
     uint8_t code   = msg->data[1];
     bool    enable = msg->data[2] != 0;
+    // act_phys_mask_publish also sends the change to the merge side, which
+    // enforces it (the V5F on the single board, Board A on the two-board build).
     if (domain == 0xFF) {
-        act_phys_unmask_all();
+        act_phys_mask_publish(2, 0, false);
     } else if (domain == 0) {
-        act_phys_mask_mouse(code, enable);
+        act_phys_mask_publish(0, code, enable);
     } else if (domain == 1) {
-        act_phys_mask_key(code, enable);
+        act_phys_mask_publish(1, code, enable);
     } else {
         s_payload_invalid++;
     }
@@ -562,6 +565,8 @@ static TF_Result l_init(TinyFrame *tf, TF_Msg *msg)
     track_id(msg->frame_id);
     act_init();
     act_kb_init();
+    act_phys_mask_publish(2, 0, false);   // merge side: masks and locks off too
+    act_filter_publish();
     s_rx_frames_ok = 0;  s_head_crc_err = 0; s_payload_crc_err = 0;
     s_id_gap_total = 0;  s_idle_resync  = 0; s_payload_invalid = 0;
     s_tx_ring_skip = 0;  s_tx_ring_high_water = 0;

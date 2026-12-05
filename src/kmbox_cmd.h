@@ -13,6 +13,10 @@ void kmbox_cmd_inject_keyboard(uint8_t modifier, const uint8_t keys[6]);
 void kmbox_cmd_schedule_click_release(uint8_t button_mask, uint32_t delay_ms);
 void kmbox_cmd_schedule_kb_release(uint8_t key, uint32_t delay_ms);
 void kmbox_cmd_set_baud(uint32_t baud);
+// Send one raw record (tag = ICC_TAG_*, b = 7 payload bytes) to the merge side:
+// the ICC mailbox on the single board, the SPI inject link on Board B. Used for
+// the physical-input filter state (ICC_TAG_PHYS_MASK / ICC_TAG_PHYS_FILTER).
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]);
 
 // V3F-local accessors for status display (no telemetry).
 uint32_t kmbox_cmd_inj_mouse_count(void);

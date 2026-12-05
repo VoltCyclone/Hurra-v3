@@ -34,6 +34,8 @@ static uint8_t masked_key_code = 0xFF; static bool masked_key_en;
 void act_phys_mask_key(uint8_t k, bool e) { masked_key_code = k; masked_key_en = e; }
 static int unmask_all_called = 0;
 void act_phys_unmask_all(void) { unmask_all_called++; }
+static int kb_mask_clear_called;
+void act_kb_mask_clear(void) { kb_mask_clear_called++; }
 // icc_recv_from_v3f: normally returns false; overridden per-test by setting
 // a one-shot record into icc_one_shot and arming icc_one_armed.
 static icc_record_t icc_one_shot;
