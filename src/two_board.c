@@ -28,6 +28,9 @@
 #include "actions.h"        // act_init / act_motion_tick
 #include "hid_layout.h"     // mouse_layout_t for the catch_xy physical-report feed
 #include "gesture.h"        // gesture engine: capture tap + V5F replay source + status
+#ifdef FERRUM_HAS_PROXY
+#include "mouse_proxy.h"    // Ferrum Mouse Proxy slot buffer
+#endif
 #include "kmbox_cmd.h"      // kmbox_cmd_host_set_device (attached-device info)
 #endif
 
@@ -120,10 +123,13 @@ static bool send_report_frames(uint8_t dev_ep, uint8_t protocol,
     return true;
 }
 
-/* Feed one received SPI return slot through the SOF-scanner; on a completed
- * TWO_BOARD_TYPE_TELEM frame, fold its fields into *disp and bump *fresh_ms when
- * the seq advances (device->host liveness heartbeat). */
 #if defined(BOARD_ROLE_HOST)
+/* Layout parsed once from the captured mouse interface's report descriptor, used
+ * to decode physical X/Y/buttons out of each captured report for the protocol's
+ * physical-input hooks and the Mouse Proxy. Separate from usb_merge's copy
+ * (which lives on Board A); this is the host side. */
+static mouse_layout_t g_host_mouse_layout;
+
 /* The captured device as the command protocol sees it (has_mouse /
  * has_keyboard / VID / PID / no_baseline_frame): interface kinds from the
  * descriptor, plus a bit per interface once it has sent a report. */
@@ -136,8 +142,108 @@ static void host_note_seen(uint8_t bit)
     s_host_ifaces |= bit;
     kmbox_cmd_host_set_device(s_host_ifaces, s_host_vid, s_host_pid);
 }
+
+#if defined(FERRUM_HAS_PROXY)
+/* Ferrum Mouse Proxy (mouse_proxy.h). While it runs, captured mouse reports
+ * are held in 125 us slots instead of being forwarded; at the mouse's poll
+ * cadence every due slot is combined into one report in the device's own
+ * format and forwarded to Board A in place of the physical report. */
+uint32_t mouse_proxy_clock_us(void) { return timebase_v5f_us(); }
+
+static int32_t proxy_x, proxy_y, proxy_w;
+static uint8_t proxy_btn, proxy_last_btn;
+static bool    proxy_pending;
+static bool    proxy_btn_sent = true;  /* proxy_btn delivered: next take replaces it */
+static uint8_t proxy_rlen;             /* length of the mouse's own reports */
+static int32_t proxy_sx, proxy_sy, proxy_sw;   /* motion in the report being sent */
+static bool    proxy_was_active;
+
+static void host_proxy_reset(void)
+{
+    proxy_x = proxy_y = proxy_w = 0;
+    proxy_btn = proxy_last_btn = 0;
+    proxy_pending = false;
+    proxy_btn_sent = true;
+}
+
+static void host_proxy_record(const uint8_t *rpt, uint8_t rlen)
+{
+    const mouse_layout_t *ml = &g_host_mouse_layout;
+    uint8_t doff = ml->data_off;
+    uint8_t rid  = doff ? rpt[0] : 0;
+    bool xy_here = rlen > doff && rid == ml->report_id;
+    bool wheel_here = rlen > doff && ml->wheel_bit != 0xFFFF && rid == ml->wheel_report_id;
+    if (!xy_here && !wheel_here) return;
+    int32_t x = 0, y = 0, w = 0;
+    if (xy_here) {
+        x = hid_layout_read_field(rpt, rlen, ml->x_bit, ml->x_size, doff);
+        y = hid_layout_read_field(rpt, rlen, ml->y_bit, ml->y_size, doff);
+        proxy_rlen = rlen;
+    }
+    if (wheel_here)
+        w = hid_layout_read_field(rpt, rlen, ml->wheel_bit, ml->wheel_size, doff);
+    mouse_proxy_record(x, y, w, xy_here ? rpt[doff] : 0, xy_here);
+}
+
+static int32_t proxy_clamp(int32_t v, int16_t max)
+{
+    int32_t lo = -(int32_t)max - 1;
+    return v > max ? max : v < lo ? lo : v;
+}
+
+/* Builds the next proxy report into synth; false when there is nothing to send
+ * (a real mouse sends nothing then either). */
+static bool host_proxy_build(uint8_t synth[16], uint8_t *len)
+{
+    const mouse_layout_t *ml = &g_host_mouse_layout;
+    int32_t x, y, w;
+    uint8_t b;
+    if (mouse_proxy_take(&x, &y, &w, &b)) {
+        proxy_x += x; proxy_y += y; proxy_w += w;
+        /* A button pressed in any combined slot is pressed in the report;
+         * slots combined across a refused send keep accumulating. */
+        proxy_btn = proxy_btn_sent ? b : (uint8_t)(proxy_btn | b);
+        proxy_btn_sent = false;
+        proxy_pending = true;
+    }
+    if (!proxy_pending) return false;
+    int32_t sx = proxy_clamp(proxy_x, ml->x_max);
+    int32_t sy = proxy_clamp(proxy_y, ml->y_max);
+    bool wheel_same = ml->wheel_bit != 0xFFFF && ml->wheel_report_id == ml->report_id;
+    int32_t sw = wheel_same ? proxy_clamp(proxy_w, ml->w_max) : 0;
+    if (!wheel_same) proxy_w = 0;   /* wheel on another report ID: not carried */
+    if (sx == 0 && sy == 0 && sw == 0 && proxy_btn == proxy_last_btn) {
+        proxy_pending = false;
+        proxy_btn_sent = true;
+        return false;
+    }
+    memset(synth, 0, 16);
+    uint8_t doff = ml->data_off;
+    if (doff) synth[0] = ml->report_id;
+    synth[doff] = proxy_btn;
+    hid_layout_write_field(synth, 16, ml->x_bit, ml->x_size, doff, sx);
+    hid_layout_write_field(synth, 16, ml->y_bit, ml->y_size, doff, sy);
+    if (wheel_same)
+        hid_layout_write_field(synth, 16, ml->wheel_bit, ml->wheel_size, doff, sw);
+    uint8_t rlen = proxy_rlen ? proxy_rlen : 16;
+    *len = rlen > 16 ? 16 : rlen;
+    proxy_sx = sx; proxy_sy = sy; proxy_sw = sw;
+    return true;   /* host_proxy_sent() commits it once the link accepts it */
+}
+
+static void host_proxy_sent(void)
+{
+    proxy_last_btn = proxy_btn;
+    proxy_btn_sent = true;
+    proxy_x -= proxy_sx; proxy_y -= proxy_sy; proxy_w -= proxy_sw;
+    proxy_pending = proxy_x || proxy_y || proxy_w;
+}
+#endif /* FERRUM_HAS_PROXY */
 #endif
 
+/* Feed one received SPI return slot through the SOF-scanner; on a completed
+ * TWO_BOARD_TYPE_TELEM frame, fold its fields into *disp and bump *fresh_ms when
+ * the seq advances (device->host liveness heartbeat). */
 static void host_absorb_return(spi_frame_stream_t *rxs, const uint8_t *rx,
                                display_status_t *disp, uint8_t *last_seq,
                                bool *have_seq, uint32_t *fresh_ms, uint32_t now)
@@ -163,11 +269,6 @@ static void host_absorb_return(spi_frame_stream_t *rxs, const uint8_t *rx,
  * machine. Bound via proto_set_tx() before the relay loop. */
 static void cdc_tx(const uint8_t *b, uint16_t n) { cdc_fs_tx_write(b, n); }
 
-/* Layout parsed once from the captured mouse interface's report descriptor, used
- * to decode physical X/Y/buttons out of each captured report for proto_notify_*
- * (so catch_xy works on Board B). Separate from usb_merge's copy (which lives on
- * Board A); this is the host side. */
-static mouse_layout_t g_host_mouse_layout;
 #endif
 
 /* ======================================================================== */
@@ -421,6 +522,36 @@ void two_board_host_run(void)
             uint8_t *rpt = NULL;
             int ret = usb_host_interrupt_poll_zerocopy(ep_map[m].host_slot, &rpt,
                                                        ep_map[m].maxpkt);
+#if defined(BOARD_ROLE_HOST) && defined(FERRUM_HAS_PROXY)
+            if (ep_map[m].iface_protocol == 2 && g_host_mouse_layout.valid) {
+                bool pa = mouse_proxy_active();
+                if (pa != proxy_was_active) {
+                    proxy_was_active = pa;
+                    host_proxy_reset();
+                }
+                if (pa) {
+                    /* Held for the proxy, not forwarded; callbacks and catch_xy
+                     * stop while it runs (spec). */
+                    if (ret > 0 && rpt) {
+                        host_proxy_record(rpt, (uint8_t)ret);
+                        host_note_seen(DISP_IF_MOUSE_SEEN);
+                    }
+                    uint8_t synth[16], slen = 0;
+                    if (host_proxy_build(synth, &slen)) {
+                        uint8_t rx[SPI_LINK_SLOT];
+                        if (send_report_frames(ep_map[m].dev_ep_num, 2, synth, slen,
+                                               &seq, rx)) {
+                            host_proxy_sent();
+                            ws2812_note_report(now);
+                            host_absorb_return(&rxs, rx, &disp, &last_telem_seq,
+                                               &have_telem_seq, &telem_fresh_ms, now);
+                            rep_count++;
+                        }
+                    }
+                    continue;
+                }
+            }
+#endif
             if (ret > 0 && rpt) {
                 uint8_t rx[SPI_LINK_SLOT];
                 if (!send_report_frames(ep_map[m].dev_ep_num,

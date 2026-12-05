@@ -21,7 +21,9 @@
 //
 // Record payload (b[0] = op):
 //   PF_OP_STATE  b[1] button kill (bits 0..4), b[2] axis lock bits (PF_LOCK_*),
-//                b[3] modifier kill (forced-released modifiers)
+//                b[3] modifier kill (forced-released modifiers), b[4] bit 0:
+//                mouse filter suspended (the Mouse Proxy is running: locks,
+//                scales and forced releases do not apply to its output)
 //   PF_OP_SCALE  b[1] axis (0 x, 1 y, 2 wheel), b[2] dir (0 '+', 1 '-'),
 //                b[3..6] scale in Q16, little endian (65536 = 1.0)
 //   PF_OP_KEY    b[1] HID keycode, b[2] 1 = forced release on, 0 = off

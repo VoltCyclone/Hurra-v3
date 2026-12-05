@@ -659,8 +659,15 @@ static void test_proxy(void) {
 	reset_all();
 	int32_t x, y, w; uint8_t b;
 	expect("mouse_proxy.fetch()\n", "[  ]\r\n");
+	expect("km.lock_ml(1)\n", "");
 	expect("mouse_proxy.start(3)\n", "");
 	CHECK(mouse_proxy_active());
+	// Locks / scales / forced releases do not apply while the proxy runs.
+	EXPECT_REC(ICC_TAG_PHYS_FILTER, { PF_OP_STATE, 0x01, 0, 0, 1, 0, 0 });
+	CHECK(phys_filter_mouse_active() == false);
+	last_phys_btn = 1;                          // held left: not hidden by its lock
+	CHECK(synth_buttons(0) == 1);
+	last_phys_btn = 0;
 	mouse_proxy_record(1, 2, 0, 0, true);           // slot 0
 	now_us = 125;  mouse_proxy_record(0, 1, 0, 0, true);   // slot 1
 	now_us = 250;                                   // slot 2 in progress
@@ -696,6 +703,9 @@ static void test_proxy(void) {
 	expect("mouse_proxy.fetch()\n", "mouse_proxy.fetch()\r\n[ (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0) ]\r\n>>> ");
 	expect("mouse_proxy.stop()\n", "mouse_proxy.stop()\r\n>>> ");
 	CHECK(!mouse_proxy_active());
+	EXPECT_REC(ICC_TAG_PHYS_FILTER, { PF_OP_STATE, 0x01, 0, 0, 0, 0, 0 });
+	CHECK(phys_filter_mouse_active());
+	expect("km.lock_ml(0)\n", "km.lock_ml(0)\r\n>>> ");
 	expect("mouse_proxy.fetch()\n", "mouse_proxy.fetch()\r\n[  ]\r\n>>> ");
 	// Can't start before the mouse has sent a report (unless no_baseline_frame).
 	m_seen = false;
@@ -741,7 +751,12 @@ int main(void) {
 	test_devices();
 	test_ferrum_cmds();
 	test_proxy();
-	if (failures) { printf("ferrum_test: %d FAILED\n", failures); return 1; }
-	printf("ferrum_test: all passed\n");
+#ifdef FERRUM_HAS_PROXY
+	const char *name = "ferrum_test (with Mouse Proxy)";
+#else
+	const char *name = "ferrum_test";
+#endif
+	if (failures) { printf("%s: %d FAILED\n", name, failures); return 1; }
+	printf("%s: all passed\n", name);
 	return 0;
 }

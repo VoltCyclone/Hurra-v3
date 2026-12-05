@@ -128,40 +128,9 @@ void usb_merge_init(void)
 	cached_mouse_report_len = 0;
 }
 
-// Bit-field write helper. The read side and the descriptor parser were factored
-// out to hid_layout.c (hid_layout_read_field / hid_layout_parse_mouse) so the
-// host-side catch_xy feed shares them; the write side stays here (merge-only).
-static void write_report_field(uint8_t *buf, uint16_t buf_len, uint16_t bit_off,
-                               uint8_t bit_size, uint8_t data_off, int32_t value)
-{
-	uint16_t abs_bit = bit_off + (uint16_t)data_off * 8;
-	uint16_t byte_idx = abs_bit >> 3;
-	uint8_t  bit_idx = abs_bit & 7;
-
-	if (__builtin_expect(bit_idx == 0, 1)) {
-		if (bit_size == 16) {
-			if (byte_idx + 2 > buf_len) return;
-			buf[byte_idx]     = (uint8_t)(value & 0xFF);
-			buf[byte_idx + 1] = (uint8_t)((value >> 8) & 0xFF);
-			return;
-		}
-		if (bit_size == 8) {
-			if (byte_idx + 1 > buf_len) return;
-			buf[byte_idx] = (uint8_t)(int8_t)value;
-			return;
-		}
-	}
-
-	uint32_t mask = ((1u << bit_size) - 1) << bit_idx;
-	uint32_t val  = ((uint32_t)value & ((1u << bit_size) - 1)) << bit_idx;
-	uint8_t bytes_needed = (bit_idx + bit_size + 7) >> 3;
-	if (byte_idx + bytes_needed > buf_len) return;
-	for (uint8_t b = 0; b < bytes_needed; b++) {
-		uint8_t m = (mask >> (b * 8)) & 0xFF;
-		uint8_t v = (val  >> (b * 8)) & 0xFF;
-		buf[byte_idx + b] = (buf[byte_idx + b] & ~m) | v;
-	}
-}
+// Bit-field write helper: hid_layout_write_field (hid_layout.h, static inline
+// so this hot path keeps it inlined; Board B's Mouse Proxy output uses it too).
+#define write_report_field hid_layout_write_field
 
 // ── Endpoint/layout cache ─────────────────────────────────────────────────────
 void usb_merge_cache_endpoints(const captured_descriptors_t *desc)

@@ -19,7 +19,11 @@
 //     ferrum_phys_keyboard() only where this core sees the device reports
 //     (Board B). V3F has no path back from the merge core for report data,
 //     so on V3F callbacks never fire, catch_xy counts software motion only,
-//     and Get Button / Key State read 0 (see README "Ferrum on V3F").
+//     and Get Button / Key State read 0;
+//   - the Mouse Proxy (FERRUM_HAS_PROXY) is built only into Board B's V5F,
+//     whose capture loop holds the mouse reports and forwards the proxy's
+//     output; elsewhere it is unavailable (fetch returns the empty list);
+//   - ferrum.output and serial spoofing are unavailable (see dispatch()).
 //
 // Hot-path discipline: the per-report hooks early-out on flags (one branch
 // each when a feature is off). No printf/sprintf/atoi — keeps newlib bloat
@@ -195,7 +199,8 @@ static void key_publish(uint8_t key, bool on)
 
 static bool filter_nondefault(void)
 {
-	if (g_lock_mask || g_btn_frel || g_mod_frel || s_kpub_n) return true;
+	if (g_lock_mask || g_btn_frel || g_mod_frel || g_mouse_filter_suspend || s_kpub_n)
+		return true;
 	for (int a = 0; a < 3; a++)
 		if (s_scale[a][0] != FERRUM_DEC_ONE || s_scale[a][1] != FERRUM_DEC_ONE) return true;
 	return false;
@@ -570,6 +575,15 @@ static bool dev_present(ferrum_dev_t dev)
 #ifdef FERRUM_HAS_PROXY
 static void do_proxy_fetch(void);
 static void do_proxy_modify(const ferrum_cmd_t *c);
+
+// While the proxy runs, the merge side applies no mouse locks / scales /
+// forced releases: the proxy's output (the client's modified frames) is final.
+static void proxy_filter_suspend(bool on)
+{
+	if (g_mouse_filter_suspend == on) return;
+	g_mouse_filter_suspend = on;
+	act_filter_publish();
+}
 #endif
 
 static void dispatch(const ferrum_cmd_t *c)
@@ -695,11 +709,17 @@ static void dispatch(const ferrum_cmd_t *c)
 	// --- Mouse Proxy -------------------------------------------------------
 #ifdef FERRUM_HAS_PROXY
 	case FERRUM_CMD_PROXY_START:
-		if (mouse_input_ok()) mouse_proxy_start(c->u.proxy_start.window);
+		if (mouse_input_ok()) {
+			mouse_proxy_start(c->u.proxy_start.window);
+			proxy_filter_suspend(mouse_proxy_active());
+		}
 		break;
 	case FERRUM_CMD_PROXY_FETCH:  do_proxy_fetch(); break;
 	case FERRUM_CMD_PROXY_MODIFY: do_proxy_modify(c); break;
-	case FERRUM_CMD_PROXY_STOP:   mouse_proxy_stop(); break;
+	case FERRUM_CMD_PROXY_STOP:
+		mouse_proxy_stop();
+		proxy_filter_suspend(false);
+		break;
 #else
 	// Unavailable without physical reports on this core: the proxy never
 	// starts, so fetch returns the empty list and modify / stop do nothing.
@@ -770,7 +790,7 @@ void ferrum_init(void)
 	memset(s_btn, 0, sizeof(s_btn));
 	s_btn_press = 0; s_btn_timed = false;
 	s_keyt_n = 0; s_kpub_n = 0;
-	g_btn_frel = 0; g_mod_frel = 0;
+	g_btn_frel = 0; g_mod_frel = 0; g_mouse_filter_suspend = false;
 	memset(s_hist, 0, sizeof(s_hist));
 	s_hist_ms = millis();
 	s_refresh_ms = s_hist_ms;

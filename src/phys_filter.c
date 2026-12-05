@@ -12,6 +12,7 @@ static int64_t  s_acc[3];             // Q16 sub-pixel remainder per axis
 static uint8_t  s_keys[PF_MAX_KEYS];  // forced-released keycodes
 static uint8_t  s_nkeys;
 static bool     s_axis_active;        // any axis lock or non-unit scale
+static bool     s_suspend;            // Mouse Proxy running: mouse filter off
 
 static void refresh(void)
 {
@@ -32,6 +33,7 @@ void phys_filter_reset(void)
 	}
 	s_nkeys = 0;
 	s_axis_active = false;
+	s_suspend = false;
 }
 
 static int key_find(uint8_t k)
@@ -47,6 +49,7 @@ void phys_filter_record(const uint8_t b[7])
 		s_btn_kill  = b[1] & 0x1Fu;
 		s_axis_lock = b[2] & 0x3Fu;
 		s_mod_kill  = b[3];
+		s_suspend   = (b[4] & 1u) != 0;
 		break;
 	case PF_OP_SCALE: {
 		if (b[1] > 2 || b[2] > 1) return;
@@ -74,7 +77,7 @@ void phys_filter_record(const uint8_t b[7])
 
 bool phys_filter_mouse_active(void)
 {
-	return s_btn_kill || s_axis_active;
+	return !s_suspend && (s_btn_kill || s_axis_active);
 }
 
 // (a >> 16) rounded toward zero.
@@ -115,7 +118,8 @@ bool phys_filter_mouse(uint8_t *btn, int32_t *x, int32_t *y, int32_t *w,
 
 uint8_t phys_filter_synth_buttons(uint8_t injected, uint8_t phys_raw)
 {
-	return (uint8_t)(injected | (phys_raw & 0x1Fu & ~s_btn_kill));
+	uint8_t kill = s_suspend ? 0 : s_btn_kill;
+	return (uint8_t)(injected | (phys_raw & 0x1Fu & ~kill));
 }
 
 bool phys_filter_kb_active(void)

@@ -170,6 +170,12 @@ ifeq ($(BOARD),host)
   # gesture_stream_v5f bridges the act_move stream-filter hook to the residual filter;
   # gesture.c uses timebase_v5f_us which is V5F-only).
   V5F_SRC += src/gesture.c src/gesture_stream_v5f.c
+  # Ferrum Mouse Proxy: only Board B's V5F sees the mouse reports on the same
+  # core as a command parser (its CDC link), so the proxy lives there.
+  ifeq ($(PROTOCOL),ferrum)
+    V5F_SRC += src/mouse_proxy.c
+v5f: EXTRADEF += -DFERRUM_HAS_PROXY
+  endif
 else
   V5F_SRC += src/inject_link.c
 endif
@@ -382,6 +388,11 @@ test: test-report-xfer test-reliability
 	   -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_test test/ferrum_test.c \
 	   src/third_party/ferrum-parser/ferrum_parse.c src/actions.c src/phys_filter.c -lm
 	$(HOST_TEST_DIR)/ferrum_test
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra $(FERRUM_DEFS) -DFERRUM_HAS_PROXY \
+	   -Itest/stubs -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_proxy_test \
+	   test/ferrum_test.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c \
+	   src/phys_filter.c src/mouse_proxy.c -lm
+	$(HOST_TEST_DIR)/ferrum_proxy_test
 	cc -std=c11 -O2 -Isrc -o $(HOST_TEST_DIR)/display_test test/display_test.c src/display.c src/icc_status.c
 	$(HOST_TEST_DIR)/display_test
 	cc -std=c11 -O2 -Wall -Wextra -Isrc -o $(HOST_TEST_DIR)/spi_frame_test test/spi_frame_test.c src/spi_frame.c

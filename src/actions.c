@@ -18,6 +18,7 @@ uint16_t g_lock_mask;
 uint16_t g_phys_mask;   // physical-input suppression (see actions.h PHYS_MASK_*)
 uint8_t  g_btn_frel;    // force-released buttons (protocol-owned timing)
 uint8_t  g_mod_frel;    // force-released modifiers
+bool     g_mouse_filter_suspend;
 
 typedef struct {
 	uint8_t  button;
@@ -78,6 +79,7 @@ void act_init(void)
 	g_phys_mask = 0;
 	g_btn_frel = 0;
 	g_mod_frel = 0;
+	g_mouse_filter_suspend = false;
 	memset(&g_click_sched, 0, sizeof(g_click_sched));
 	memset(&g_motion, 0, sizeof(g_motion));
 	g_masked_count = 0;
@@ -425,6 +427,7 @@ void act_filter_publish(void)
 	b[1] = (uint8_t)((g_lock_mask | g_btn_frel) & 0x1Fu);
 	b[2] = (uint8_t)((g_lock_mask >> ACT_LOCK_DIR_SHIFT) & 0x3Fu);
 	b[3] = g_mod_frel;
+	b[4] = g_mouse_filter_suspend ? 1u : 0u;
 	kmbox_send_record(ICC_TAG_PHYS_FILTER, b);
 }
 

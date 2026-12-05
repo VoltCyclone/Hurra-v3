@@ -108,6 +108,9 @@ bool act_lock_get(uint8_t which, uint8_t dirs);
 // physical input even while held). Set by the protocol, then act_filter_publish.
 extern uint8_t g_btn_frel;
 extern uint8_t g_mod_frel;
+// True while the Ferrum Mouse Proxy runs: the merge side then applies no
+// mouse locks / scales / forced releases (the proxy output is final).
+extern bool    g_mouse_filter_suspend;
 // Sends the lock / forced-release state to the merge side as one
 // ICC_TAG_PHYS_FILTER PF_OP_STATE record (see phys_filter.h).
 void act_filter_publish(void);
