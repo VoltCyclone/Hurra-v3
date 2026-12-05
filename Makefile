@@ -18,7 +18,7 @@ CC      = $(TOOLCHAIN_PREFIX)-gcc
 OBJCOPY = $(TOOLCHAIN_PREFIX)-objcopy
 SIZE    = $(TOOLCHAIN_PREFIX)-size
 
-ARCH = -march=rv32imac_zicsr -mabi=ilp32
+ARCH = -march=rv32imac_zicsr_zifencei -mabi=ilp32
 
 PROTOCOL ?= hurra
 ifeq ($(PROTOCOL),hurra)
@@ -178,7 +178,7 @@ V5F_DEF = -DCore_V5F -Dsystick2
 # object linking), so V3F can stay ilp32 while V5F is ilp32f. Requires a clean
 # build. ISRs are FP-free (relay hot path runs in the main loop), so no FP
 # context save/restore is needed. See docs/TODO-hardfloat-fpu.md.
-v5f: ARCH = -march=rv32imafc_zicsr -mabi=ilp32f
+v5f: ARCH = -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 # -fno-math-errno lets GCC inline the hot-path sqrtf() (humanize.c) to a single
 # hardware `fsqrt.s` instead of newlib's software __ieee754_sqrtf. Safe here:
 # both call sites are sqrtf(x*x + y*y) (always >= 0, no domain error) and the
