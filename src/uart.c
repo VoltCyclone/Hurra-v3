@@ -21,7 +21,12 @@
 #include "uart_rx_class.h"
 
 #define RX_RING_SZ  1024            /* power of two -> mask 1023 */
-#define TX_RING_SZ  4096            /* power of two -> mask 4095 */
+#ifndef UART_TX_RING_SZ
+#define UART_TX_RING_SZ 4096        /* Ferrum builds pass 16384 (see Makefile) */
+#endif
+#define TX_RING_SZ  UART_TX_RING_SZ /* power of two, <= 32768 (uint16 indices) */
+_Static_assert((TX_RING_SZ & (TX_RING_SZ - 1)) == 0 && TX_RING_SZ <= 32768,
+               "UART TX ring must be a power of two that fits uint16 indices");
 
 static volatile uint8_t  rx_ring[RX_RING_SZ];
 static volatile uint16_t rx_head;   /* ISR writes */

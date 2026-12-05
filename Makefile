@@ -21,6 +21,8 @@ SIZE    = $(TOOLCHAIN_PREFIX)-size
 ARCH = -march=rv32imac_zicsr_zifencei -mabi=ilp32
 
 PROTOCOL ?= hurra
+# Ferrum line/ring sizing, shared by the firmware build and the host tests.
+FERRUM_DEFS = -DFERRUM_LINE_MAX=8192 -DUART_TX_RING_SZ=16384 -DCDC_TX_RING_SZ=16384
 ifeq ($(PROTOCOL),hurra)
   # 921600 = WCH-LinkE virtual-COM ceiling (default link is USART1 PA9/PA10 via
   # the on-board WCH-Link, board.h). Override on the make line (e.g.
@@ -30,7 +32,9 @@ ifeq ($(PROTOCOL),hurra)
   PROTO_SRC  = src/hurra.c src/third_party/TinyFrame/TinyFrame.c
 else ifeq ($(PROTOCOL),ferrum)
   CMD_BAUD  ?= 115200
-  PROTO_DEF  = -DPROTOCOL_FERRUM
+  # Long lines: mouse_proxy.modify(...) carries up to 240 frames, and an echoed
+  # line plus its reply must fit the TX rings in one piece.
+  PROTO_DEF  = -DPROTOCOL_FERRUM $(FERRUM_DEFS)
   PROTO_SRC  = src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c
 else
   $(error PROTOCOL must be 'hurra' or 'ferrum')
@@ -372,8 +376,12 @@ test: test-report-xfer test-reliability
 	$(HOST_TEST_DIR)/motion_test
 	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -o $(HOST_TEST_DIR)/actions_test test/actions_test.c src/actions.c -lm
 	$(HOST_TEST_DIR)/actions_test
-	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_mask_test test/ferrum_mask_test.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall $(FERRUM_DEFS) -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_mask_test test/ferrum_mask_test.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
 	$(HOST_TEST_DIR)/ferrum_mask_test
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra $(FERRUM_DEFS) -Itest/stubs -Isrc \
+	   -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_test test/ferrum_test.c \
+	   src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
+	$(HOST_TEST_DIR)/ferrum_test
 	cc -std=c11 -O2 -Isrc -o $(HOST_TEST_DIR)/display_test test/display_test.c src/display.c src/icc_status.c
 	$(HOST_TEST_DIR)/display_test
 	cc -std=c11 -O2 -Wall -Wextra -Isrc -o $(HOST_TEST_DIR)/spi_frame_test test/spi_frame_test.c src/spi_frame.c
@@ -420,7 +428,7 @@ test: test-report-xfer test-reliability
 
 test-reliability:
 	@mkdir -p $(HOST_TEST_DIR)
-	cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -DUART_HOSTTEST -DPROTOCOL_FERRUM \
+	cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -DUART_HOSTTEST -DPROTOCOL_FERRUM $(FERRUM_DEFS) \
 	   -Itest/stubs -Itest -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/uart_transport_test \
 	   test/uart_transport_test.c src/uart.c src/kmbox_cmd.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
 	$(HOST_TEST_DIR)/uart_transport_test

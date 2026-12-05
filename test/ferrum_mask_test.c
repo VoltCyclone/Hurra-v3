@@ -94,14 +94,14 @@ int main(void) {
     feed("km.mask(4)\r\n");
     CHECK(reply_is('0'), "E: read after unmask returns 0");
 
-    // (F) Nonzero non-1 modes still read as masked ("1\r\n"), since the read is
-    //     emit_bool(get != 0), not the raw mode.
+    // (F) The spec's mask state is 0 or 1; any other value is a bad argument
+    //     and leaves the key unmasked.
     tx_reset();
     feed("km.mask(7, 2)\r\n");
-    CHECK(act_kb_mask_get(7) == 2, "F: mode 2 stored");
+    CHECK(g_tx_n == 0 && act_kb_mask_get(7) == 0, "F: state 2 rejected");
     tx_reset();
     feed("km.mask(7)\r\n");
-    CHECK(reply_is('1'), "F: mode-2 key reads 1 (bool of nonzero)");
+    CHECK(reply_is('0'), "F: rejected key still reads 0");
 
     tx_reset(); feed("km.catch_xy(-2147483648)\r\n"); ferrum_tick();
     CHECK(g_tx_n == 8 && memcmp(g_tx, "(0, 0)\r\n", 8) == 0,

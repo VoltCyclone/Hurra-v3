@@ -32,8 +32,20 @@ static inline void emit(const char *s, uint16_t len)
 	if (s_tx) s_tx((const uint8_t *)s, len);
 }
 
-// --- line buffer -------------------------------------------------------------
-static ferrum_line_t s_line;
+static bool s_emit_ok = true;
+// Command results go through here so the last-result rule can drop them.
+static inline void reply(const char *s, uint16_t len)
+{
+	if (s_emit_ok) emit(s, len);
+}
+
+// --- line buffer / parser ---------------------------------------------------
+static ferrum_line_t   s_line;
+static ferrum_parser_t s_ps;
+
+// --- echo (Software API "Command Echoing") -----------------------------------
+// Off by default: clients open this UART directly (Legacy-API compatible).
+static bool s_echo;
 
 // --- callback enable flags ---------------------------------------------------
 static uint8_t s_cb_buttons;
@@ -61,7 +73,7 @@ static uint8_t s_last_buttons;
 static void emit_bool(bool v)
 {
 	char b[FERRUM_FMT_MAX];
-	emit(b, (uint16_t)ferrum_fmt_bool(b, v));
+	reply(b, (uint16_t)ferrum_fmt_bool(b, v));
 }
 
 // Emit and zero the catch_xy accumulator.  Caller must own s_catch.active;
@@ -104,7 +116,7 @@ static void dispatch(const ferrum_cmd_t *c)
 	switch (c->kind) {
 	case FERRUM_CMD_VERSION: {
 		char b[FERRUM_FMT_MAX];
-		emit(b, (uint16_t)ferrum_fmt_version(b));
+		reply(b, (uint16_t)ferrum_fmt_version(b));
 		break;
 	}
 	case FERRUM_CMD_MOVE:
@@ -150,7 +162,7 @@ static void dispatch(const ferrum_cmd_t *c)
 		break;
 	case FERRUM_CMD_KB_MASK:
 		if (c->query) emit_bool(act_kb_mask_get(c->u.mask.key) != 0);
-		else          act_kb_mask(c->u.mask.key, c->u.mask.mode);
+		else          act_kb_mask(c->u.mask.key, c->u.mask.state);
 		break;
 	case FERRUM_CMD_INIT:
 		act_init();
@@ -171,6 +183,10 @@ static void dispatch(const ferrum_cmd_t *c)
 		}
 		break;
 	}
+	case FERRUM_CMD_ECHO:
+		if (c->query) emit_bool(s_echo);
+		else          s_echo = c->u.cb.enable;
+		break;
 	case FERRUM_CMD_BAUD:  kmbox_set_baud(c->u.baud.baud); break;
 	case FERRUM_CMD_LOCK: {
 		// ferrum_lock_t order (ml, mr, mm, ms1, ms2, mx, my) is the
@@ -224,6 +240,41 @@ void ferrum_tick(void)
 	s_catch.active = false;
 }
 
+// Run one complete line. Spec "Command Syntax": JUNK lines are discarded with
+// no output; otherwise the line is echoed once (when echo is on), every
+// command runs in order, only the result of the LAST command that produces a
+// result is sent, then the prompt.
+static void run_line(const char *line, uint16_t len)
+{
+	if (ferrum_parse_begin(&s_ps, line, len) != FERRUM_PARSE_OK) return;
+
+	// Pre-scan: which command's result survives, and what echo state the
+	// line ends in (km.echo takes effect immediately, so "km.echo(0)" is not
+	// echoed and gets no prompt).
+	ferrum_cmd_t cmd;
+	ferrum_parse_status_t st;
+	uint8_t idx = 0, last = 0xFF;
+	bool echo = s_echo;
+	while (ferrum_parse_next(&s_ps, &cmd, &st)) {
+		if (st == FERRUM_PARSE_OK) {
+			if (ferrum_cmd_has_result(&cmd)) last = idx;
+			if (cmd.kind == FERRUM_CMD_ECHO && !cmd.query) echo = cmd.u.cb.enable;
+		}
+		idx++;
+	}
+	ferrum_parse_rewind(&s_ps);
+
+	if (echo) { emit(line, len); emit("\r\n", 2); }
+	idx = 0;
+	while (ferrum_parse_next(&s_ps, &cmd, &st)) {
+		s_emit_ok = (idx == last);
+		if (st == FERRUM_PARSE_OK) dispatch(&cmd);
+		idx++;
+	}
+	s_emit_ok = true;
+	if (s_echo) emit(FERRUM_PROMPT, FERRUM_PROMPT_LEN);
+}
+
 void ferrum_feed_byte(uint8_t b)
 {
 	uint32_t now = millis();
@@ -239,12 +290,8 @@ void ferrum_feed_byte(uint8_t b)
 	// Line framing, including the idle-gap reset that drops a partial line
 	// left by a wrong-baud burst (FERRUM_IDLE_GAP_MS), lives in ferrum_parse.
 	const char *line;
-	uint8_t len;
-	if (!ferrum_line_feed(&s_line, b, now, &line, &len)) return;
-
-	ferrum_cmd_t cmd;
-	if (ferrum_parse_line(line, len, &cmd) == FERRUM_PARSE_OK)
-		dispatch(&cmd);
+	uint16_t len;
+	if (ferrum_line_feed(&s_line, b, now, &line, &len)) run_line(line, len);
 }
 
 // =============================================================================

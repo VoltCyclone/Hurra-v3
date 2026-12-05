@@ -180,7 +180,9 @@ static volatile uint8_t  s_ep2_rx_pend;       /* an OUT awaits draining   */
 /* cdc_fs_poll() (and the EP3 IN-complete ISR) loads the next packet into    */
 /* the EP3 DMA buffer and arms it.                                           */
 /* ------------------------------------------------------------------------ */
-#define CDC_TX_RING_SZ  512
+#ifndef CDC_TX_RING_SZ
+#define CDC_TX_RING_SZ  512             /* Ferrum builds pass 16384 (see Makefile) */
+#endif
 static volatile uint8_t  s_tx_ring[CDC_TX_RING_SZ];
 static volatile uint16_t s_tx_head;           /* producer (cdc_fs_tx_write) */
 static volatile uint16_t s_tx_tail;           /* consumer (cdc_fs_poll/ISR) */
