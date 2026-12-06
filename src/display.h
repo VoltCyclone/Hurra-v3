@@ -42,7 +42,15 @@ typedef struct {
     // --- humanization engine status (from V5F over ICC) ---
     uint8_t  human_warmth;     // gst_warmth_t 0 COLD / 1 WARMING / 2 WARM
     uint8_t  human_replay_pct; // replay share of injected motion, 0..100
+    // --- attached device interfaces (from V5F over ICC; read by the V3F
+    //     command protocol for has_mouse / has_keyboard / no_baseline_frame) ---
+    uint8_t  ifaces;           // DISP_IF_* bits
 } display_status_t;
+
+#define DISP_IF_MOUSE      0x01u   // device has a mouse interface
+#define DISP_IF_KEYBOARD   0x02u   // device has a keyboard interface
+#define DISP_IF_MOUSE_SEEN 0x04u   // the mouse has sent at least one report
+#define DISP_IF_KB_SEEN    0x08u   // the keyboard has sent at least one report
 
 // Text grid. Scale 2 => 12px glyphs; 240px / 12px = 20 cols.
 // 13 rows * 16px = 208px; fits the 240px display height.

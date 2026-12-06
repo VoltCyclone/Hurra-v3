@@ -28,6 +28,7 @@ uint32_t millis(void) { return g_ms; }
 #define LOG_MAX 256
 static uint8_t g_btn_log[LOG_MAX];
 static int     g_log_n;
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]) { (void)tag; (void)b; }
 void kmbox_cmd_inject_mouse(int16_t dx, int16_t dy, uint8_t buttons, int8_t wheel) {
     (void)dx; (void)dy; (void)wheel;
     if (g_log_n < LOG_MAX) g_btn_log[g_log_n++] = buttons;

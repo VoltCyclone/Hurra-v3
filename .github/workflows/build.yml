@@ -1,0 +1,41 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Host tests
+        run: make test
+
+      # Same pinned, checksum-verified toolchain as hurra-fpga's CH32H417 job.
+      - name: Install riscv-none-elf-gcc
+        env:
+          XPACK_VERSION: "15.2.0-1"
+          XPACK_SHA256: "aaaa8060c914851a3e5ee1ba82cc3d6f80972f90638a05c6e823a37557a33758"
+        run: |
+          set -euo pipefail
+          TARBALL="xpack-riscv-none-elf-gcc-${XPACK_VERSION}-linux-x64.tar.gz"
+          curl -fsSL -o "$TARBALL" \
+            "https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v${XPACK_VERSION}/${TARBALL}"
+          echo "${XPACK_SHA256}  ${TARBALL}" | sha256sum -c -
+          sudo mkdir -p /opt/xpack
+          sudo tar -xzf "$TARBALL" -C /opt/xpack
+          rm "$TARBALL"
+          GCC="$(find /opt/xpack -type f -name riscv-none-elf-gcc -perm -u+x | head -1)"
+          test -n "$GCC" || { echo "riscv-none-elf-gcc not found in the xPack archive" >&2; exit 1; }
+          dirname "$GCC" >> "$GITHUB_PATH"
+
+      - name: Build firmware (Hurra, two-board + relay)
+        run: make all && make relay && make clean
+
+      - name: Build firmware (Ferrum, two-board)
+        run: make PROTOCOL=ferrum all

@@ -45,6 +45,34 @@ void kmbox_cmd_schedule_kb_release(uint8_t key, uint32_t delay_ms)
 	inject_link_push(ICC_TAG_KB_RELEASE, b);
 }
 
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7])
+{
+	inject_link_push(tag, b);
+}
+
+// ── attached device (set by two_board.c's capture loop) ─────────────────────
+static uint8_t  s_dev_ifaces;
+static uint16_t s_dev_vid, s_dev_pid;
+
+void kmbox_cmd_host_set_device(uint8_t ifaces, uint16_t vid, uint16_t pid)
+{
+	s_dev_ifaces = ifaces;
+	s_dev_vid = vid;
+	s_dev_pid = pid;
+}
+
+uint8_t kmbox_cmd_dev_ifaces(void) { return s_dev_ifaces; }
+
+bool kmbox_cmd_dev_ids(uint16_t *vid, uint16_t *pid)
+{
+	if (!(s_dev_ifaces & (DISP_IF_MOUSE | DISP_IF_KEYBOARD))) return false;
+	*vid = s_dev_vid;
+	*pid = s_dev_pid;
+	return true;
+}
+
+void kmbox_cmd_bind_status(const display_status_t *st) { (void)st; }
+
 // ── Link-stats / baud stubs (host role) ──────────────────────────────────────
 // On Board B the command transport is the CDC virtual COM port, not USART1, so
 // uart.c (the V3F driver) is NOT linked into the host V5F image. The protocol

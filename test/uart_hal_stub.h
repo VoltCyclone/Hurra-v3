@@ -33,7 +33,7 @@ struct uart_regs {uint16_t STATR;};
 extern struct uart_hal {
     struct uart_regs uart;
     uint16_t interrupts;
-    uint8_t input, output[8192];
+    uint8_t input, output[65536];
     unsigned output_len, tx_budget;
     bool irq_enabled, loss_on_disable, loss_on_enable, tx_complete;
 } hal;

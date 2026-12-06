@@ -33,9 +33,13 @@ static void receive(uint8_t b, uint16_t errors) {
     hal.input=b; hal.uart.STATR=USART_FLAG_RXNE | errors; USART1_IRQHandler();
 }
 static void drain(unsigned n) {while(n--) {hal.tx_budget=1; USART1_IRQHandler();}}
+#ifndef UART_TX_RING_SZ
+#define UART_TX_RING_SZ 4096
+#endif
 int main(void) {
     uart_init(921600);
-    uint8_t data[4090]; memset(data, 0xA5, sizeof(data));
+    static uint8_t data[UART_TX_RING_SZ - 6];   // fills the ring to 5 bytes short
+    memset(data, 0xA5, sizeof(data));
     assert(uart_tx_write(data, sizeof(data)) == sizeof(data));
     assert(uart_tx_write((const uint8_t *)"TRUNCATE",8) == 0);
     drain(sizeof(data));
@@ -43,7 +47,7 @@ int main(void) {
     for (unsigned i=0;i<sizeof(data);i++) assert(hal.output[i]==0xA5);
     assert(uart_tx_write((const uint8_t *)"WRAP",4)==4); drain(4);
     assert(memcmp(hal.output+sizeof(data),"WRAP",4)==0);
-    assert(uart_tx_byte_count()==4094);
+    assert(uart_tx_byte_count()==sizeof(data)+4);
     uart_set_baud(115200); assert(uart_current_baud()==921600);
     uart_tx_flush(); assert(uart_current_baud()==921600); // TC not TXE controls the change
     hal.tx_complete=true; uart_tx_flush(); assert(uart_current_baud()==115200);
@@ -70,6 +74,10 @@ int main(void) {
     assert(uart_framing()==1 && hal.irq_enabled);
 
     uart_init(115200); kmbox_cmd_init();
+    // A mouse that has reported: Ferrum discards software input before that.
+    static display_status_t dev = { .state = DISP_STATE_RELAYING,
+                                    .ifaces = DISP_IF_MOUSE | DISP_IF_MOUSE_SEEN };
+    kmbox_cmd_bind_status(&dev);
     const char *partial = "km.left(1";
     while (*partial) receive((uint8_t)*partial++,0);
     kmbox_cmd_poll(); assert(g_buttons==0);

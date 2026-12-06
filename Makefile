@@ -18,9 +18,11 @@ CC      = $(TOOLCHAIN_PREFIX)-gcc
 OBJCOPY = $(TOOLCHAIN_PREFIX)-objcopy
 SIZE    = $(TOOLCHAIN_PREFIX)-size
 
-ARCH = -march=rv32imac_zicsr -mabi=ilp32
+ARCH = -march=rv32imac_zicsr_zifencei -mabi=ilp32
 
 PROTOCOL ?= hurra
+# Ferrum line/ring sizing, shared by the firmware build and the host tests.
+FERRUM_DEFS = -DFERRUM_LINE_MAX=8192 -DUART_TX_RING_SZ=16384 -DCDC_TX_RING_SZ=16384
 ifeq ($(PROTOCOL),hurra)
   # 921600 = WCH-LinkE virtual-COM ceiling (default link is USART1 PA9/PA10 via
   # the on-board WCH-Link, board.h). Override on the make line (e.g.
@@ -30,13 +32,15 @@ ifeq ($(PROTOCOL),hurra)
   PROTO_SRC  = src/hurra.c src/third_party/TinyFrame/TinyFrame.c
 else ifeq ($(PROTOCOL),ferrum)
   CMD_BAUD  ?= 115200
-  PROTO_DEF  = -DPROTOCOL_FERRUM
-  PROTO_SRC  = src/ferrum.c
+  # Long lines: mouse_proxy.modify(...) carries up to 240 frames, and an echoed
+  # line plus its reply must fit the TX rings in one piece.
+  PROTO_DEF  = -DPROTOCOL_FERRUM $(FERRUM_DEFS)
+  PROTO_SRC  = src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c
 else
   $(error PROTOCOL must be 'hurra' or 'ferrum')
 endif
 
-VPATH_INC = -Iinclude -Isrc -Icore -Isrc/third_party/TinyFrame \
+VPATH_INC = -Iinclude -Isrc -Icore -Isrc/third_party/TinyFrame -Isrc/third_party/ferrum-parser \
             -Ivendor/wch/Core -Ivendor/wch/Peripheral/inc -Ivendor/wch/Debug
 
 DEFINES = -DCH32H417 -DCMD_BAUD=$(CMD_BAUD) $(PROTO_DEF)
@@ -137,7 +141,7 @@ v3f: build
 # src/kmbox_cmd_v5f_stub.c provides the otherwise-undefined kmbox_cmd_* sinks.
 V5F_SRC = src/main_v5f.c src/icc.c src/icc_status.c src/usb_host.c \
           src/usb_device.c src/usb_device_hs.c src/usb_device_fs.c \
-          src/usb_merge.c src/hid_layout.c src/desc_capture.c src/actions.c src/humanize.c \
+          src/usb_merge.c src/phys_filter.c src/hid_layout.c src/desc_capture.c src/actions.c src/humanize.c \
           src/kmbox_cmd_v5f_stub.c src/led.c src/spi_link.c src/spi_frame.c \
           src/spi_frame_stream.c \
           src/usb_hs_desc.c src/synth_mouse.c src/desc_xfer.c src/report_xfer.c src/desc_serialize.c src/two_board.c \
@@ -166,6 +170,12 @@ ifeq ($(BOARD),host)
   # gesture_stream_v5f bridges the act_move stream-filter hook to the residual filter;
   # gesture.c uses timebase_v5f_us which is V5F-only).
   V5F_SRC += src/gesture.c src/gesture_stream_v5f.c
+  # Ferrum Mouse Proxy: only Board B's V5F sees the mouse reports on the same
+  # core as a command parser (its CDC link), so the proxy lives there.
+  ifeq ($(PROTOCOL),ferrum)
+    V5F_SRC += src/mouse_proxy.c
+v5f: EXTRADEF += -DFERRUM_HAS_PROXY
+  endif
 else
   V5F_SRC += src/inject_link.c
 endif
@@ -178,7 +188,7 @@ V5F_DEF = -DCore_V5F -Dsystick2
 # object linking), so V3F can stay ilp32 while V5F is ilp32f. Requires a clean
 # build. ISRs are FP-free (relay hot path runs in the main loop), so no FP
 # context save/restore is needed. See docs/TODO-hardfloat-fpu.md.
-v5f: ARCH = -march=rv32imafc_zicsr -mabi=ilp32f
+v5f: ARCH = -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 # -fno-math-errno lets GCC inline the hot-path sqrtf() (humanize.c) to a single
 # hardware `fsqrt.s` instead of newlib's software __ieee754_sqrtf. Safe here:
 # both call sites are sqrtf(x*x + y*y) (always >= 0, no domain error) and the
@@ -372,8 +382,17 @@ test: test-report-xfer test-reliability
 	$(HOST_TEST_DIR)/motion_test
 	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -o $(HOST_TEST_DIR)/actions_test test/actions_test.c src/actions.c -lm
 	$(HOST_TEST_DIR)/actions_test
-	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Isrc -o $(HOST_TEST_DIR)/ferrum_mask_test test/ferrum_mask_test.c src/ferrum.c src/actions.c -lm
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall $(FERRUM_DEFS) -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_mask_test test/ferrum_mask_test.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
 	$(HOST_TEST_DIR)/ferrum_mask_test
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra $(FERRUM_DEFS) -Itest/stubs -Isrc \
+	   -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_test test/ferrum_test.c \
+	   src/third_party/ferrum-parser/ferrum_parse.c src/actions.c src/phys_filter.c -lm
+	$(HOST_TEST_DIR)/ferrum_test
+	cc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra $(FERRUM_DEFS) -DFERRUM_HAS_PROXY \
+	   -Itest/stubs -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/ferrum_proxy_test \
+	   test/ferrum_test.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c \
+	   src/phys_filter.c src/mouse_proxy.c -lm
+	$(HOST_TEST_DIR)/ferrum_proxy_test
 	cc -std=c11 -O2 -Isrc -o $(HOST_TEST_DIR)/display_test test/display_test.c src/display.c src/icc_status.c
 	$(HOST_TEST_DIR)/display_test
 	cc -std=c11 -O2 -Wall -Wextra -Isrc -o $(HOST_TEST_DIR)/spi_frame_test test/spi_frame_test.c src/spi_frame.c
@@ -389,10 +408,10 @@ test: test-report-xfer test-reliability
 	cc -std=c11 -O2 -Wall -Wextra -Isrc -o $(HOST_TEST_DIR)/spi_frame_stream_test test/spi_frame_stream_test.c src/spi_frame_stream.c src/spi_frame.c
 	$(HOST_TEST_DIR)/spi_frame_stream_test
 	cc -std=c11 -O1 -g -fsanitize=address -DHUMANIZE_HOSTTEST -Isrc \
-	   -o $(HOST_TEST_DIR)/usb_merge_test test/usb_merge_test.c src/usb_merge.c \
+	   -o $(HOST_TEST_DIR)/usb_merge_test test/usb_merge_test.c src/usb_merge.c src/phys_filter.c \
 	   src/hid_layout.c src/humanize.c -lm
 	$(HOST_TEST_DIR)/usb_merge_test
-	cc -std=c11 -O1 -g -fsanitize=address -Isrc -o $(HOST_TEST_DIR)/inject_apply_test test/inject_apply_test.c src/usb_merge.c src/hid_layout.c
+	cc -std=c11 -O1 -g -fsanitize=address -Isrc -o $(HOST_TEST_DIR)/inject_apply_test test/inject_apply_test.c src/usb_merge.c src/phys_filter.c src/hid_layout.c
 	$(HOST_TEST_DIR)/inject_apply_test
 	cc -std=c11 -O2 -Wall -Isrc -o $(HOST_TEST_DIR)/inject_link_test test/inject_link_test.c src/inject_link.c src/spi_frame.c
 	$(HOST_TEST_DIR)/inject_link_test
@@ -420,9 +439,9 @@ test: test-report-xfer test-reliability
 
 test-reliability:
 	@mkdir -p $(HOST_TEST_DIR)
-	cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -DUART_HOSTTEST -DPROTOCOL_FERRUM \
-	   -Itest/stubs -Itest -Isrc -o $(HOST_TEST_DIR)/uart_transport_test \
-	   test/uart_transport_test.c src/uart.c src/kmbox_cmd.c src/ferrum.c src/actions.c -lm
+	cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -DUART_HOSTTEST -DPROTOCOL_FERRUM $(FERRUM_DEFS) \
+	   -Itest/stubs -Itest -Isrc -Isrc/third_party/ferrum-parser -o $(HOST_TEST_DIR)/uart_transport_test \
+	   test/uart_transport_test.c src/uart.c src/kmbox_cmd.c src/ferrum.c src/third_party/ferrum-parser/ferrum_parse.c src/actions.c -lm
 	$(HOST_TEST_DIR)/uart_transport_test
 	cc -std=c11 -O1 -g -fsanitize=address,undefined -Itest/stubs -Isrc -Isrc/third_party/TinyFrame \
 	   -o $(HOST_TEST_DIR)/hurra_deadline_test test/hurra_deadline_test.c \

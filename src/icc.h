@@ -25,6 +25,7 @@ enum {
     ICC_TAG_RESERVED_6,   // was SET_HUMAN_LEVEL; kept to preserve wire numbering
     ICC_TAG_PHYS_MASK,
     ICC_TAG_DEV_TEMP,     // device V3F -> V5F: device-board temp in b[0] (int8)
+    ICC_TAG_PHYS_FILTER,  // physical-input locks / scales / forced releases (phys_filter.h)
     // No V5F->V3F telemetry tags: that direction rides the IPC CH1 stage
     // telemetry (icc_telem_* below), not this FIFO.
 };
@@ -118,6 +119,7 @@ enum {                          // field selectors
     ICC_ST_SEL_SPEEDS,          // payload[3:2]=cap_speed, payload[1:0]=dev_speed
     ICC_ST_SEL_DEV,             // payload[9]=dev_link, payload[8]=dev_enum, payload[7:0]=dev_temp_c
     ICC_ST_SEL_HUMAN,           // payload[9:8]=warmth(0..2), payload[7:0]=replay_pct(0..100)
+    ICC_ST_SEL_IFACES,          // payload[3:0] = DISP_IF_* (attached device interfaces)
     ICC_ST_SEL__COUNT
 };
 

@@ -36,6 +36,7 @@ bool act_phys_key_masked(uint8_t k) { (void)k; return false; }
 void act_phys_mask_mouse(uint8_t c, bool e) { (void)c; (void)e; }
 void act_phys_mask_key(uint8_t k, bool e) { (void)k; (void)e; }
 void act_phys_unmask_all(void) {}
+void act_kb_mask_clear(void) {}
 
 // Capture the last report the synth path flushed, copying exactly rlen bytes so
 // ASan flags a read past the source synth buffer.
@@ -549,6 +550,95 @@ static void test_forward_reject_unwinds_cycle_state(void) {
 	      "forward reject: standalone carries the preserved injection");
 }
 
+
+// ── Physical-input filter (ICC_TAG_PHYS_FILTER, phys_filter.h) ───────────────
+static void filter_rec(uint8_t op, uint8_t a, uint8_t b2, uint8_t c, uint32_t q) {
+	uint8_t p[7] = { op, a, b2, c, 0, 0, 0 };
+	if (op == 1) { p[3] = (uint8_t)q; p[4] = (uint8_t)(q >> 8); p[5] = (uint8_t)(q >> 16); p[6] = (uint8_t)(q >> 24); }
+	usb_merge_apply_record(ICC_TAG_PHYS_FILTER, p);
+}
+
+static void test_phys_filter_mouse(void) {
+	cache_boot_mouse();
+	usb_merge_reset_for_test();
+	fake_ms = 1000;
+	// Lock button 1 (bit 0) and x '+'.
+	filter_rec(0, 0x01, 0x01, 0, 0);
+	uint8_t r[4] = { 0x03, 5, (uint8_t)-4, 1 };
+	usb_merge_report(2, r, 4);
+	CHECK(r[0] == 0x02, "filter: locked button cleared, other kept");
+	CHECK(r[1] == 0, "filter: x '+' locked");
+	CHECK((int8_t)r[2] == -4, "filter: y untouched");
+	CHECK(r[3] == 1, "filter: wheel untouched");
+	uint8_t r2[4] = { 0, (uint8_t)-5, 0, 0 };
+	usb_merge_report(2, r2, 4);
+	CHECK((int8_t)r2[1] == -5, "filter: x '-' passes a '+' lock");
+	// Scale y '-' by 0.5 with the remainder carried: -3, -3 -> -1, -2.
+	filter_rec(0, 0, 0, 0, 0);
+	filter_rec(1, 1, 1, 0, 32768u);
+	uint8_t r3[4] = { 0, 0, (uint8_t)-3, 0 };
+	usb_merge_report(2, r3, 4);
+	CHECK((int8_t)r3[2] == -1, "filter: y '-' scaled 0.5 (first)");
+	uint8_t r4[4] = { 0, 0, (uint8_t)-3, 0 };
+	usb_merge_report(2, r4, 4);
+	CHECK((int8_t)r4[2] == -2, "filter: y '-' scaled 0.5 carries the remainder");
+	uint8_t r5[4] = { 0, 0, 3, 0 };
+	usb_merge_report(2, r5, 4);
+	CHECK(r5[2] == 3, "filter: y '+' keeps scale 1");
+	filter_rec(3, 0, 0, 0, 0);
+	uint8_t r6[4] = { 0, 0, (uint8_t)-3, 0 };
+	usb_merge_report(2, r6, 4);
+	CHECK((int8_t)r6[2] == -3, "filter: reset restores scale 1");
+}
+
+static void test_synth_keeps_physical_buttons(void) {
+	cache_boot_mouse();
+	usb_merge_reset_for_test();
+	fake_ms = 1000;
+	uint8_t r[4] = { 0x01, 0, 0, 0 };           // user holds button 1
+	usb_merge_report(2, r, 4);
+	fake_ms += 50;                               // then the mouse goes silent
+	icc_push_inject_mouse(3, 0, 0, 0);
+	usb_merge_drain_icc();
+	fake_ep_free = true; sent_len = 0;
+	usb_merge_send_pending();
+	CHECK(sent_len > 0 && sent_buf[0] == 0x01, "synth: physically held button kept");
+	CHECK((int8_t)sent_buf[1] == 3, "synth: injected motion sent");
+	filter_rec(0, 0x01, 0, 0, 0);                // forced release of button 1
+	icc_push_inject_mouse(1, 0, 0, 0);
+	usb_merge_drain_icc();
+	sent_len = 0;
+	usb_merge_send_pending();
+	CHECK(sent_len > 0 && sent_buf[0] == 0x00, "synth: force-released button hidden");
+	filter_rec(3, 0, 0, 0, 0);
+}
+
+static void test_phys_filter_keyboard(void) {
+	cache_boot_keyboard();
+	usb_merge_reset_for_test();
+	fake_ms = 1000;
+	filter_rec(2, 0x04, 1, 0, 0);                // forced release of 'a'
+	filter_rec(0, 0, 0, 0x02, 0);                // forced release of left shift
+	uint8_t r[8] = { 0x03, 0, 0x04, 0x05, 0, 0, 0, 0 };
+	usb_merge_report(1, r, 8);
+	CHECK(r[0] == 0x01, "kb filter: force-released modifier cleared");
+	CHECK(r[2] == 0 && r[3] == 0x05, "kb filter: force-released key cleared");
+	// A synth frame keeps the held keys that are not force-released.
+	const uint8_t inj[6] = { 0x06, 0, 0, 0, 0, 0 };
+	apply_inject_keyboard(0, inj);
+	fake_ep_free = true; sent_len = 0;
+	usb_merge_send_pending();
+	bool has5 = false, has6 = false, has4 = false;
+	for (int i = 2; i < 8; i++) {
+		if (sent_buf[i] == 5) has5 = true;
+		if (sent_buf[i] == 6) has6 = true;
+		if (sent_buf[i] == 4) has4 = true;
+	}
+	CHECK(sent_len == 8 && sent_buf[0] == 0x01, "kb synth: held modifier kept, killed one hidden");
+	CHECK(has5 && has6 && !has4, "kb synth: held key kept, force-released key hidden");
+	filter_rec(3, 0, 0, 0, 0);
+}
+
 int main(void) {
 	// (1) Fast path on a short report must not index past the buffer. A 4-byte
 	// boot mouse touches report[3] (wheel); a 2-byte report has only [0],[1].
@@ -642,6 +732,9 @@ int main(void) {
 	test_idle_split_wheel_flushes_on_silent_mouse();
 	test_idle_split_motion_and_wheel_both_deliver();
 	test_forward_reject_unwinds_cycle_state();
+	test_phys_filter_mouse();
+	test_synth_keeps_physical_buttons();
+	test_phys_filter_keyboard();
 
 	if (failures == 0) printf("ALL PASS\n");
 	else printf("%d FAILURE(S)\n", failures);

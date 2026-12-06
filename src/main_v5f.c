@@ -289,6 +289,7 @@ int main(void)
 	dbg_stage(DBG_V5F_DESC_OK);
 	s_disp.vid = (uint16_t)(desc.device_desc[8]  | (desc.device_desc[9]  << 8));
 	s_disp.pid = (uint16_t)(desc.device_desc[10] | (desc.device_desc[11] << 8));
+	const uint8_t dev_ifaces = desc_iface_bits(&desc);
 
 	// capture_descriptors() already sends SET_CONFIG and SET_IDLE. Send
 	// SET_PROTOCOL(Report) to boot-subclass interfaces only (bInterfaceSubClass==1):
@@ -547,6 +548,7 @@ int main(void)
 			s_disp.gotmask = (uint8_t)(s_probe_gotmask & 0x0F);
 			s_disp.drops   = (uint16_t)(s_drop_count > 1023u ? 1023u : s_drop_count);
 		}
+		s_disp.ifaces = (uint8_t)(dev_ifaces | usb_merge_seen_ifaces());
 		icc_status_pump_v5f(&s_disp);   // rotate-publish one field; cheap IPC MMIO
 
 		if (!did_work)

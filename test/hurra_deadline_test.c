@@ -9,6 +9,7 @@ uint32_t uart_current_baud(void) { return 921600; }
 uint16_t uart_tx_room(void) { return 4095; }
 uint32_t uart_overrun(void) { return 0; }
 void kmbox_cmd_set_baud(uint32_t baud) { assert(baud == 115200); baud_changes++; }
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]) { (void)tag; (void)b; }
 void kmbox_cmd_inject_mouse(int16_t x, int16_t y, uint8_t b, int8_t w) {(void)x;(void)y;(void)b;(void)w;}
 void kmbox_cmd_inject_keyboard(uint8_t m, const uint8_t k[6]) {(void)m;(void)k;}
 void kmbox_cmd_schedule_click_release(uint8_t b, uint32_t d) {(void)b;(void)d;}

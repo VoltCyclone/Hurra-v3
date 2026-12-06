@@ -24,6 +24,7 @@
 #include "humanize.h"
 #include "actions.h"      // g_phys_mask, act_phys_* helpers, PHYS_MASK_*
 #include "icc.h"
+#include "phys_filter.h"   // locks / scales / forced releases from the parser
 #include "usb_device.h"
 #include <string.h>
 #include <stdbool.h>
@@ -97,9 +98,28 @@ static uint8_t  cached_kb_ep;
 static mouse_layout_t mouse_layout;
 static uint8_t cached_mouse_report_len; // length captured from the first real report
 
+// Last physical (raw, unfiltered) mouse buttons and keyboard state, kept so a
+// frame built without a device report still carries what the user is holding.
+static uint8_t phys_btn_raw;
+static uint8_t phys_seen;        // DISP_IF_MOUSE_SEEN / DISP_IF_KB_SEEN
+static uint8_t phys_kb_mod;
+static uint8_t phys_kb_keys[6];
+
+static void phys_held_clear(void)
+{
+	phys_btn_raw = 0;
+	phys_seen = 0;
+	phys_kb_mod = 0;
+	memset(phys_kb_keys, 0, sizeof(phys_kb_keys));
+}
+
+uint8_t usb_merge_seen_ifaces(void) { return phys_seen; }
+
 void usb_merge_init(void)
 {
 	memset(&inject, 0, sizeof(inject));
+	phys_held_clear();
+	phys_filter_reset();
 	cached_mouse_ep = 0;
 	cached_mouse_maxpkt = 0;
 	cached_kb_ep = 0;
@@ -108,44 +128,14 @@ void usb_merge_init(void)
 	cached_mouse_report_len = 0;
 }
 
-// Bit-field write helper. The read side and the descriptor parser were factored
-// out to hid_layout.c (hid_layout_read_field / hid_layout_parse_mouse) so the
-// host-side catch_xy feed shares them; the write side stays here (merge-only).
-static void write_report_field(uint8_t *buf, uint16_t buf_len, uint16_t bit_off,
-                               uint8_t bit_size, uint8_t data_off, int32_t value)
-{
-	uint16_t abs_bit = bit_off + (uint16_t)data_off * 8;
-	uint16_t byte_idx = abs_bit >> 3;
-	uint8_t  bit_idx = abs_bit & 7;
-
-	if (__builtin_expect(bit_idx == 0, 1)) {
-		if (bit_size == 16) {
-			if (byte_idx + 2 > buf_len) return;
-			buf[byte_idx]     = (uint8_t)(value & 0xFF);
-			buf[byte_idx + 1] = (uint8_t)((value >> 8) & 0xFF);
-			return;
-		}
-		if (bit_size == 8) {
-			if (byte_idx + 1 > buf_len) return;
-			buf[byte_idx] = (uint8_t)(int8_t)value;
-			return;
-		}
-	}
-
-	uint32_t mask = ((1u << bit_size) - 1) << bit_idx;
-	uint32_t val  = ((uint32_t)value & ((1u << bit_size) - 1)) << bit_idx;
-	uint8_t bytes_needed = (bit_idx + bit_size + 7) >> 3;
-	if (byte_idx + bytes_needed > buf_len) return;
-	for (uint8_t b = 0; b < bytes_needed; b++) {
-		uint8_t m = (mask >> (b * 8)) & 0xFF;
-		uint8_t v = (val  >> (b * 8)) & 0xFF;
-		buf[byte_idx + b] = (buf[byte_idx + b] & ~m) | v;
-	}
-}
+// Bit-field write helper: hid_layout_write_field (hid_layout.h, static inline
+// so this hot path keeps it inlined; Board B's Mouse Proxy output uses it too).
+#define write_report_field hid_layout_write_field
 
 // ── Endpoint/layout cache ─────────────────────────────────────────────────────
 void usb_merge_cache_endpoints(const captured_descriptors_t *desc)
 {
+	phys_held_clear();   // a (re)attached device starts with nothing held
 	cached_mouse_ep = 0;
 	cached_kb_ep = 0;
 	memset(&mouse_layout, 0, sizeof(mouse_layout));
@@ -219,11 +209,17 @@ void usb_merge_report(uint8_t iface_protocol, uint8_t * restrict report, uint8_t
 		if (__builtin_expect(cached_mouse_report_len == 0, 0))
 			cached_mouse_report_len = len;
 
-		// Emit physical-only telemetry (pre-merge, pre-mask) and suppress masked
-		// physical inputs before any injection is merged in. Both off in the
-		// common case, so the predicate is false and this is skipped.
-		if (__builtin_expect((g_phys_mask || proto_phys_enabled()) &&
-		                     mouse_layout.valid, 0))
+		phys_seen |= DISP_IF_MOUSE_SEEN;
+		if (__builtin_expect(mouse_layout.valid, 1)) {
+			uint8_t d = mouse_layout.data_off;
+			if (len > d && (d ? report[0] : 0) == mouse_layout.report_id)
+				phys_btn_raw = report[d];
+		}
+		// Emit physical-only telemetry (pre-merge, pre-mask) and suppress masked /
+		// locked / scaled physical inputs before any injection is merged in. All
+		// off in the common case, so the predicate is false and this is skipped.
+		if (__builtin_expect((g_phys_mask || proto_phys_enabled() ||
+		                      phys_filter_mouse_active()) && mouse_layout.valid, 0))
 			usb_merge_phys_mouse(report, len);
 
 		if (mouse_layout.valid && inject.mouse_dirty && len > mouse_layout.data_off) {
@@ -342,7 +338,12 @@ void usb_merge_report(uint8_t iface_protocol, uint8_t * restrict report, uint8_t
 		// Keyboard telemetry and masking run even with nothing injected (the user
 		// may be typing on a masked key). Gated so an idle keyboard with no
 		// monitoring/mask pays only this branch test.
-		if (__builtin_expect((proto_phys_enabled() || act_phys_kb_mask_active()) &&
+		phys_seen |= DISP_IF_KB_SEEN;
+		if (__builtin_expect(len >= 8, 1)) {
+			phys_kb_mod = report[0];
+			memcpy(phys_kb_keys, &report[2], 6);
+		}
+		if (__builtin_expect((proto_phys_enabled() || phys_filter_kb_active()) &&
 		                     len >= 8, 0))
 			usb_merge_phys_keyboard(report, len);
 		if (__builtin_expect(inject.kb_dirty, 0)) {
@@ -499,6 +500,26 @@ static void usb_merge_phys_mouse(uint8_t *report, uint8_t len)
 			                       (int8_t)phys_w);
 	}
 
+	// Locks, scales and forced releases (phys_filter.h).
+	if (phys_filter_mouse_active()) {
+		uint8_t fb = phys_btn;
+		int32_t fx = phys_x, fy = phys_y, fw = phys_w;
+		if (phys_filter_mouse(&fb, &fx, &fy, &fw, xy_here, wheel_here)) {
+			if (xy_here) {
+				report[doff] = fb;
+				if (fx != phys_x)
+					write_report_field(report, len, mouse_layout.x_bit,
+					                   mouse_layout.x_size, doff, fx);
+				if (fy != phys_y)
+					write_report_field(report, len, mouse_layout.y_bit,
+					                   mouse_layout.y_size, doff, fy);
+			}
+			if (wheel_here && fw != phys_w)
+				write_report_field(report, len, mouse_layout.wheel_bit,
+				                   mouse_layout.wheel_size, doff, fw);
+		}
+	}
+
 	// Masking: zero the masked physical contributions in the outgoing report.
 	if (g_phys_mask) {
 		if (xy_here) {
@@ -518,9 +539,9 @@ static void usb_merge_phys_mouse(uint8_t *report, uint8_t len)
 }
 
 // Standard 8-byte boot report (modifier, reserved, 6 keycodes). Pushes the
-// physical modifier+keys as TLM_PHYS_KB (pre-mask), then removes any masked
-// keycodes from the outgoing report. Modifiers are not individually maskable in
-// the KMBox API, so only keycodes are filtered.
+// physical modifier+keys as TLM_PHYS_KB (pre-mask), then removes masked and
+// force-released keycodes and modifiers (a modifier is masked by its 0xE0..0xE7
+// keycode) from the outgoing report.
 __attribute__((cold, noinline))
 static void usb_merge_phys_keyboard(uint8_t *report, uint8_t len)
 {
@@ -528,12 +549,8 @@ static void usb_merge_phys_keyboard(uint8_t *report, uint8_t len)
 	if (proto_phys_enabled())
 		proto_notify_phys_keys(report[0], &report[2]);
 
-	if (act_phys_kb_mask_active()) {
-		for (int j = 2; j < 8; j++) {
-			if (report[j] && act_phys_key_masked(report[j]))
-				report[j] = 0;
-		}
-	}
+	if (phys_filter_kb_active())
+		(void)phys_filter_keyboard(&report[0], &report[2]);
 }
 
 // ── Injection accumulation ────────────────────────────────────────────────────
@@ -646,13 +663,17 @@ void usb_merge_apply_record(uint8_t tag, const uint8_t *b)
 		break;
 	}
 	case ICC_TAG_PHYS_MASK:
-		// b0=kind (0=mouse,1=key,2=unmask_all), b1=code, b2=enable.
+		// b0=kind (0=mouse,1=key,2=unmask_all,3=unmask keys), b1=code, b2=enable.
 		switch (b[0]) {
 		case 0: act_phys_mask_mouse(b[1], b[2] != 0); break;
 		case 1: act_phys_mask_key(b[1], b[2] != 0); break;
 		case 2: act_phys_unmask_all(); break;
+		case 3: act_kb_mask_clear(); break;
 		default: break;
 		}
+		break;
+	case ICC_TAG_PHYS_FILTER:
+		phys_filter_record(b);
 		break;
 	case ICC_TAG_SET_BAUD:
 		// Baud is owned by the command transport; nothing for the merge to do.
@@ -742,7 +763,10 @@ void usb_merge_send_pending(void)
 		memset(synth, 0, sizeof(synth));
 		uint8_t doff = mouse_layout.data_off;
 		if (doff) synth[0] = mouse_layout.report_id;
-		synth[doff] = inject.mouse_buttons;
+		// Keep the buttons the user is physically holding, minus masked /
+		// locked / force-released ones, so this frame does not release them.
+		synth[doff] = phys_filter_synth_buttons(inject.mouse_buttons,
+		                  (uint8_t)(phys_btn_raw & ~g_phys_mask));
 		mouse_tx_checkpoint_t checkpoint;
 		mouse_tx_checkpoint_save(&checkpoint);
 		int16_t inj_dx, inj_dy;
@@ -815,6 +839,8 @@ static bool usb_merge_send_keyboard_report(void)
 	synth[0] = inject.kb_modifier;
 	synth[1] = 0;
 	memcpy(&synth[2], inject.kb_keys, 6);
+	// Physically held keys stay down in a frame built without a device report.
+	phys_filter_synth_keyboard(&synth[0], &synth[2], phys_kb_mod, phys_kb_keys);
 	if (!usb_device_send_report(cached_kb_ep, synth, sizeof(synth))) return false;
 	static const uint8_t zeros[6] = {0};
 	inject.kb_dirty = (inject.kb_modifier != 0 ||

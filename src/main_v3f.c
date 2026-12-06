@@ -171,6 +171,7 @@ int main(void)
     display_init();
 #endif
     display_status_t g_disp = { .state = DISP_STATE_BOOT };
+    kmbox_cmd_bind_status(&g_disp);   // device info for the command protocol
     uint32_t disp_render_tick = millis();
     (void)disp_render_tick;
 

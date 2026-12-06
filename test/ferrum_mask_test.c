@@ -28,6 +28,7 @@ uint32_t millis(void) { return g_ms; }
 
 // Injection / link sinks pulled by ferrum.c (via the kmbox.h shim) and actions.c.
 // None affect the mask read path; they only need to link.
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]) { (void)tag; (void)b; }
 void kmbox_cmd_inject_mouse(int16_t dx, int16_t dy, uint8_t b, int8_t w) {
     (void)dx; (void)dy; (void)b; (void)w;
 }
@@ -35,6 +36,8 @@ void kmbox_cmd_inject_keyboard(uint8_t m, const uint8_t k[6]) { (void)m; (void)k
 void kmbox_cmd_schedule_click_release(uint8_t b, uint32_t d) { (void)b; (void)d; }
 void kmbox_cmd_schedule_kb_release(uint8_t k, uint32_t d) { (void)k; (void)d; }
 void kmbox_cmd_set_baud(uint32_t baud) { (void)baud; }
+uint8_t kmbox_cmd_dev_ifaces(void) { return 0; }
+bool kmbox_cmd_dev_ids(uint16_t *v, uint16_t *p) { (void)v; (void)p; return false; }
 
 // ── TX capture ───────────────────────────────────────────────────────────────
 static uint8_t g_tx[256];
@@ -94,30 +97,28 @@ int main(void) {
     feed("km.mask(4)\r\n");
     CHECK(reply_is('0'), "E: read after unmask returns 0");
 
-    // (F) Nonzero non-1 modes still read as masked ("1\r\n"), since the read is
-    //     emit_bool(get != 0), not the raw mode.
+    // (F) The spec's mask state is 0 or 1; any other value is a bad argument
+    //     and leaves the key unmasked.
     tx_reset();
     feed("km.mask(7, 2)\r\n");
-    CHECK(act_kb_mask_get(7) == 2, "F: mode 2 stored");
+    CHECK(g_tx_n == 0 && act_kb_mask_get(7) == 0, "F: state 2 rejected");
     tx_reset();
     feed("km.mask(7)\r\n");
-    CHECK(reply_is('1'), "F: mode-2 key reads 1 (bool of nonzero)");
+    CHECK(reply_is('0'), "F: rejected key still reads 0");
 
-    tx_reset(); feed("km.catch_xy(-2147483648)\r\n"); ferrum_tick();
+    // catch_xy replies at once from the 1 ms history; the parser clamps the
+    // duration to 0..1000 ms, and a value outside int32 is a bad argument.
+    tx_reset(); feed("km.catch_xy(-2147483648)\r\n");
     CHECK(g_tx_n == 8 && memcmp(g_tx, "(0, 0)\r\n", 8) == 0,
           "INT32_MIN parses without negation overflow");
-    tx_reset(); feed("km.catch_xy(-2147483649)\r\n"); ferrum_tick();
+    tx_reset(); feed("km.catch_xy(-2147483649)\r\n");
     CHECK(g_tx_n == 0, "out-of-range negative argument is rejected");
     g_ms = UINT32_MAX - 9u;
     tx_reset(); feed("km.catch_xy(20)\r\n");
-    g_ms = UINT32_MAX - 1u; ferrum_tick();
-    CHECK(g_tx_n == 0, "catch does not fire prematurely before rollover");
-    g_ms = 10; ferrum_tick();
-    CHECK(g_tx_n == 8, "catch completes at wrapped deadline");
-    g_ms = UINT32_MAX - 9u;
+    CHECK(g_tx_n == 8 && memcmp(g_tx, "(0, 0)\r\n", 8) == 0, "catch_xy replies immediately");
+    g_ms = 10;
     tx_reset(); feed("km.catch_xy(20)\r\n");
-    g_ms = 10; ferrum_feed_byte('x');
-    CHECK(g_tx_n == 8, "feed-byte catch path handles wrapped deadline");
+    CHECK(g_tx_n == 8, "catch_xy across the millis() wrap");
     ferrum_reset();
 
     if (failures == 0) printf("\nALL PASSED\n");

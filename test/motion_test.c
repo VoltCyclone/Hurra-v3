@@ -22,6 +22,7 @@ static long g_sum_x, g_sum_y;
 static int  g_emits;
 // Stub names match the kmbox.h shim: actions.c calls kmbox_cmd_* (the v3 ICC
 // router), so the host-test sinks are named kmbox_cmd_* to satisfy the link.
+void kmbox_cmd_send_record(uint8_t tag, const uint8_t b[7]) { (void)tag; (void)b; }
 void kmbox_cmd_inject_mouse(int16_t dx, int16_t dy, uint8_t buttons, int8_t wheel) {
     (void)buttons; (void)wheel;
     g_sum_x += dx; g_sum_y += dy;

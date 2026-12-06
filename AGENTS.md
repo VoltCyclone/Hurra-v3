@@ -71,7 +71,7 @@ src/                          firmware source
   kmbox.h                       shim: aliases v2 kmbox_* → kmbox_cmd_* / uart_*
   kmbox_cmd_v5f_stub.c          undefined sink stubs for the V5F link
   hurra.c / hurra.h             Hurra binary parser (TinyFrame)
-  ferrum.c / ferrum.h           Ferrum ASCII parser
+  ferrum.c / ferrum.h           Ferrum ASCII front end (parsing: third_party/ferrum-parser submodule)
   proto.h                       compile-time protocol selector
   actions.c / actions.h         transport-agnostic injection helpers
   humanize.c / humanize.h       always-on humanization filter
@@ -145,6 +145,8 @@ The default build (no `SELFTEST`/`BOARD`) is the **single-board relay**: one CH3
 
 ### Build commands
 
+Clone with `--recursive` (or run `git submodule update --init`): the Ferrum parser is the `src/third_party/ferrum-parser` submodule. The toolchain is xPack `riscv-none-elf-gcc` (GCC 12+; CI pins 15.2.0-1).
+
 ```sh
 make all                       # build both cores + merge -> build/Merge.bin
 make v3f                       # build only the V3F image
@@ -180,7 +182,9 @@ Implemented in `src/icc.c` / `src/icc.h`:
 - **V5F→V3F telemetry** uses coherent **IPC status bits** (CH1 for a 6-bit relay stage + heartbeat, CH2/CH3 bits [16:31] for the status display fields). V5F must **never** write V3F-side SRAM from the hot loop — such cross-core stores can stall the V5F AHB pipeline.
 - **HSEM ID 0** is used only for the one-time startup rendezvous.
 - **IPC doorbell CH0 Bit0** wakes V5F from `wfi` when injection is queued.
-- ICC record tags include `INJECT_MOUSE`, `INJECT_KEYBOARD`, `CLICK_RELEASE`, `KB_RELEASE`, `SET_BAUD`, `PHYS_MASK`.
+- ICC record tags include `INJECT_MOUSE`, `INJECT_KEYBOARD`, `CLICK_RELEASE`, `KB_RELEASE`, `SET_BAUD`, `PHYS_MASK`, `PHYS_FILTER`. Only the tag and 7 payload bytes cross the IPC mailbox. The same records travel to Board A over the SPI inject link.
+- **Physical-input filter:** the command core cannot touch the merge core's state, so locks, scales, forced releases and key masks are sent as `PHYS_MASK` / `PHYS_FILTER` records. `src/phys_filter.c` applies them on the merge side (V5F, or Board A) before injection is merged. Lock state is `g_lock_mask` behind `act_lock_set/get`, shared by Hurra and Ferrum. Frames built without a device report keep the physically held buttons and keys.
+- **Ferrum physical input** (callbacks, `catch_xy`, button/key state queries) needs the reports on the parser's core: only Board B's V5F (CDC) has them, through `proto_phys_mouse/keyboard` in `two_board.c`. On V3F these features read as "no physical input". The status channel's `IFACES` field (DISP_IF_*) gives V3F the attached device's mouse/keyboard interfaces and whether each has reported. The Mouse Proxy (`FERRUM_HAS_PROXY`, `src/mouse_proxy.c`) is built only into Board B's V5F.
 
 ### Memory / sections
 
@@ -203,7 +207,7 @@ Implemented in `src/icc.c` / `src/icc.h`:
 | `src/uart.c/.h` | USART1 interrupt-driven RX/TX rings (V3F command link) |
 | `src/kmbox_cmd.c/.h`, `src/kmbox.h`, `src/kmbox_cmd_v5f_stub.c` | V3F command sinks → ICC; shim to v2 names |
 | `src/hurra.c/.h` | Hurra binary protocol parser (TinyFrame) |
-| `src/ferrum.c/.h` | Ferrum ASCII protocol parser |
+| `src/ferrum.c/.h` | Ferrum ASCII command behavior; syntax/validation come from the `src/third_party/ferrum-parser` submodule ([ferrum-parser](https://github.com/VoltCyclone/ferrum-parser)) |
 | `src/proto.h` | Compile-time alias of `proto_*` to the selected parser |
 | `src/actions.c/.h` | Transport-agnostic injection state and motion programs |
 | `src/humanize.c/.h` | Always-on humanization filter (runs per-frame on V5F) |

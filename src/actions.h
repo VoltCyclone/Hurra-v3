@@ -10,6 +10,11 @@ extern uint8_t  g_buttons;
 extern uint8_t  g_kb_modifier;
 extern uint8_t  g_kb_keys[6];
 extern int32_t  g_pos_x, g_pos_y;
+// Physical-input locks, shared by both command protocols. Bits 0..4 lock the
+// buttons (ml, mr, mm, ms1, ms2); bits 5..7 read 1 while the x / y / wheel axis
+// is locked in either direction (kept in step by act_lock_set); bits
+// 8..13 are the per-direction axis locks (ACT_LOCK_DIR_*). Use act_lock_set /
+// act_lock_get rather than writing the mask directly.
 extern uint16_t g_lock_mask;
 
 void    act_init(void);
@@ -23,6 +28,7 @@ void    act_kb_press(uint8_t key, uint32_t delay_ms);
 uint8_t act_kb_isdown(uint8_t key);
 void    act_kb_init(void);
 void    act_kb_mask(uint8_t key, uint8_t mode);
+void    act_kb_mask_clear(void);                     // unmask every key
 uint8_t act_kb_mask_get(uint8_t key);                 // 0 = unmasked, else stored mode
 
 void act_wheel(int8_t ticks);
@@ -84,3 +90,31 @@ typedef struct {
 } act_stream_filter_t;
 
 void act_set_stream_filter(const act_stream_filter_t *f);   /* NULL = passthrough */
+const act_stream_filter_t *act_get_stream_filter(void);
+
+// ── Physical-input locks and the filter state sent to the merge side ─────────
+// `which` is the lock index: 0..4 buttons ml, mr, mm, ms1, ms2; 5 x; 6 y;
+// 7 wheel. `dirs` selects the axis direction(s): ACT_LOCK_POS, ACT_LOCK_NEG or
+// both; it is ignored for buttons. act_lock_get is true if any selected
+// direction is locked. act_lock_set publishes the new state (act_filter_publish).
+#define ACT_LOCK_POS   1u
+#define ACT_LOCK_NEG   2u
+#define ACT_LOCK_BOTH  3u
+#define ACT_LOCK_DIR_SHIFT 8   // g_lock_mask bit of x '+'; then x '-', y '+', y '-', w '+', w '-'
+void act_lock_set(uint8_t which, uint8_t dirs, bool on);
+bool act_lock_get(uint8_t which, uint8_t dirs);
+
+// Buttons / modifiers currently force-released by the protocol (hidden from the
+// physical input even while held). Set by the protocol, then act_filter_publish.
+extern uint8_t g_btn_frel;
+extern uint8_t g_mod_frel;
+// True while the Ferrum Mouse Proxy runs: the merge side then applies no
+// mouse locks / scales / forced releases (the proxy output is final).
+extern bool    g_mouse_filter_suspend;
+// Sends the lock / forced-release state to the merge side as one
+// ICC_TAG_PHYS_FILTER PF_OP_STATE record (see phys_filter.h).
+void act_filter_publish(void);
+// Applies a physical-mask change locally (act_phys_mask_* / act_kb_mask*) and
+// sends it to the merge side as an ICC_TAG_PHYS_MASK record. kind: 0 mouse
+// (code PHYS_MASK_*), 1 key, 2 unmask all, 3 unmask every key.
+void act_phys_mask_publish(uint8_t kind, uint8_t code, bool enable);
